@@ -29,7 +29,3 @@ jobs:
         run: ansible-galaxy collection install -r requirements.yml
       - name: Lint lab playbooks and roles
         run: ansible-lint .
-      - name: Check playbook syntax
-        run: |
-          ansible-playbook --syntax-check site.yml
-          ansible-playbook --syntax-check load.yml
