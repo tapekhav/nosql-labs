@@ -12,4 +12,16 @@ all:
         mongodb_host: 127.0.0.1
         mongodb_port: 27017
         mongodb_admin_user: lab_admin
+        mongodb_mongosh:
+          - mongosh
+          - --quiet
+          - --norc
+          - --host
+          - "{{ mongodb_host }}"
+          - --port
+          - "{{ mongodb_port | string }}"
+          - --file
+          - /dev/stdin
+        mongodb_admin_auth: >-
+          db.getSiblingDB('admin').auth({{ mongodb_admin_user | to_json }}, {{ vault_lab.admin | to_json }});
         mongodb_python: /opt/mongodb-lab/venv/bin/python

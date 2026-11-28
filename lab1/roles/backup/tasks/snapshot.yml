@@ -1,0 +1,30 @@
+---
+- name: Read the document counts, content hashes, indexes and collection options
+  ansible.builtin.command:
+    argv: "{{ mongodb_mongosh }}"
+    stdin: |
+      {{ mongodb_admin_auth }}
+      const catalog = db.getSiblingDB("lab_catalog");
+      const stage = {{ backup_restore_stage | to_json }};
+      const names = ["books", "private_notes", stage];
+      const result = catalog.runCommand({dbHash: 1, collections: names});
+      assert(result.ok === 1, "dbHash failed");
+      const snapshots = {};
+      for (const name of names) {
+        const collection = catalog.getCollection(name);
+        const info = catalog.getCollectionInfos({name, type: "collection"});
+        assert(info.length === 1, "Expected a collection");
+        assert(/^[0-9a-f]{32}$/.test(result.collections[name]), "Expected a dbHash MD5 digest");
+        const indexes = collection.getIndexes().sort((a, b) => a.name.localeCompare(b.name));
+        snapshots[name] = {
+          count: collection.countDocuments({}),
+          md5: result.collections[name],
+          indexes: EJSON.stringify(indexes, {relaxed: false}),
+          options: EJSON.stringify(info[0].options, {relaxed: false})
+        };
+      }
+      snapshots.has_seed_book = catalog.books.countDocuments({_id: 0}) === 1;
+      print(JSON.stringify(snapshots));
+  register: backup_restore_snapshot
+  changed_when: false
+  no_log: true

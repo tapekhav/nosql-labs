@@ -43,15 +43,26 @@
         - {database: admin, account: backup, roles: [backup, restore]}
       no_log: true
 
-- name: Seed books, private notes and events without overwriting documents
+- name: Добавить учебные книги, закрытую заметку и событие
   ansible.builtin.command:
-    argv:
-      - "{{ mongodb_python }}"
-      - -c
-      - "{{ lookup('ansible.builtin.file', role_path ~ '/files/seed.py') }}"
-    stdin: >-
-      {{ {'host': mongodb_host, 'port': mongodb_port, 'user': mongodb_admin_user,
-          'password': vault_lab.admin} | to_json }}
+    argv: "{{ mongodb_mongosh }}"
+    stdin: |
+      {{ mongodb_admin_auth }}
+      const catalog = db.getSiblingDB('lab_catalog');
+      const books = catalog.books.bulkWrite(Array.from({length: 100}, (_, id) => ({
+        updateOne: {
+          filter: {_id: Int32(id)},
+          update: {$setOnInsert: {title: `Book ${id}`, price: Int32(id * 100)}},
+          upsert: true
+        }
+      })));
+      const note = catalog.private_notes.updateOne(
+        {_id: 'private'}, {$setOnInsert: {text: 'Synthetic private note'}}, {upsert: true}
+      );
+      const event = db.getSiblingDB('lab_archive').events.updateOne(
+        {_id: 'seed'}, {$setOnInsert: {kind: 'seed', synthetic: true}}, {upsert: true}
+      );
+      print(books.upsertedCount + note.upsertedCount + event.upsertedCount);
   register: rbac_seed_result
   changed_when: rbac_seed_result.stdout | int > 0
   no_log: true

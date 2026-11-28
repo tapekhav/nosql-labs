@@ -1,0 +1,25 @@
+---
+- name: "{{ rbac_check.name }}"
+  ansible.builtin.command:
+    argv: "{{ mongodb_mongosh }}"
+    stdin: |
+      const accountDb = db.getSiblingDB({{ rbac_database | to_json }});
+      accountDb.auth({{ ('lab_' ~ rbac_account) | to_json }}, {{ vault_lab[rbac_account] | to_json }});
+      const catalog = db.getSiblingDB('lab_catalog');
+      const archive = db.getSiblingDB('lab_archive');
+      const book = {_id: Int32(0)};
+      const probe = {_id: ObjectId({{ rbac_probe.stdout | to_json }}), synthetic: true};
+      {% if rbac_check.denied | default(false) %}
+      let code;
+      try {
+        {{ rbac_check.query }}
+      } catch (error) {
+        if (error.code !== 13) throw error;
+        code = error.code;
+      }
+      if (code !== 13) throw new Error('Ожидался Unauthorized (13)');
+      {% else %}
+      {{ rbac_check.query }}
+      {% endif %}
+  changed_when: rbac_check.writes | default(false)
+  no_log: true

@@ -1,30 +1,26 @@
 ---
 - name: Проверить аутентифицированный доступ к настройкам MongoDB
   ansible.builtin.command:
-    argv:
-      - "{{ mongodb_python }}"
-      - -c
-      - |
-        import sys
-        from pymongo import MongoClient
-        from pymongo.errors import OperationFailure
+    argv: "{{ mongodb_mongosh }}"
+    stdin: |
+      function authorizationEnabled() {
+        const options = db.adminCommand({getCmdLineOpts: 1});
+        return options.parsed.security?.authorization === 'enabled';
+      }
 
-        host, port, user = sys.argv[1:]
-        try:
-            with MongoClient(host, int(port), username=user, password=sys.stdin.read(),
-                             authSource="admin", serverSelectionTimeoutMS=3000) as client:
-                security = client.admin.command("getCmdLineOpts")["parsed"].get("security", {})
-                if security.get("authorization") != "enabled":
-                    sys.exit(3)
-        except OperationFailure as error:
-            if error.code == 18:
-                sys.exit(18)
-            raise
-      - "{{ mongodb_host }}"
-      - "{{ mongodb_port | string }}"
-      - "{{ mongodb_admin_user }}"
-    stdin: "{{ vault_lab.admin }}"
-    stdin_add_newline: false
+      try {
+        {{ mongodb_admin_auth }}
+      } catch (error) {
+        if (error.code !== 18) throw error;
+        // При неверном пароле отличаем защищённую БД от запуска без авторизации.
+        try {
+          if (!authorizationEnabled()) quit(3);
+        } catch (optionsError) {
+          if (optionsError.code !== 13) throw optionsError;
+        }
+        quit(18);
+      }
+      if (!authorizationEnabled()) quit(3);
   register: mongodb_admin_probe
   changed_when: false
   failed_when: false
