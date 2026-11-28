@@ -1,0 +1,12 @@
+time="2026-11-18T00:09:20+03:00" level=warning msg="failed to detect whether running under rosetta, assuming false" error="failed to read sysctl \"sysctl.proc_translated\": operation not permitted"
+MongoDB auth, loopback, seed and monitor privileges verified.
+Roles: find-only, revoke/reassign, modify/narrow, events writer, temporary deletion verified.
+enabled
+active
+enabled
+active
+enabled
+active
+enabled
+active
+MongoDB, permissions, monitoring and autostart checks passed.

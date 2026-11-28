@@ -1,0 +1,24 @@
+$ sudo bash lab1/lab.sh status
+active
+Authenticated ping: OK
+exit_code=0
+
+$ sudo bash lab1/lab.sh stop
+MongoDB stopped; ping is unavailable.
+exit_code=0
+
+$ sudo bash lab1/lab.sh status
+inactive
+exit_code=3
+
+$ sudo bash lab1/lab.sh start
+Authenticated ping: OK
+exit_code=0
+
+$ sudo bash lab1/lab.sh restart
+Authenticated ping: OK
+exit_code=0
+
+$ sudo bash lab1/lab.sh roles
+Roles: find-only, revoke/reassign, modify/narrow, events writer, temporary deletion verified.
+exit_code=0
