@@ -1,0 +1,17 @@
+[Unit]
+Description=Local MongoDB lab exporter
+After=network.target mongod.service
+
+[Service]
+User=mongodb-exporter
+Group=mongodb-exporter
+EnvironmentFile=/var/lib/mongodb-lab/exporter.conf
+ExecStart=/usr/local/bin/mongodb_exporter --web.listen-address=127.0.0.1:9216 --collector.diagnosticdata
+Restart=on-failure
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

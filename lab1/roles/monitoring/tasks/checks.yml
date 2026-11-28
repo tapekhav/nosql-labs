@@ -1,0 +1,35 @@
+---
+- name: Wait for the exporter to report MongoDB availability
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9216/metrics
+    return_content: true
+    use_proxy: false
+  register: monitoring_exporter_response
+  until:
+    - monitoring_exporter_response.status == 200
+    - monitoring_exporter_response.content is search('(?m)^mongodb_up(?:[{][^}]*[}])? 1$')
+  retries: 15
+  delay: 2
+
+- name: Wait for Prometheus to scrape MongoDB availability
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:9090/api/v1/query?query={{ 'mongodb_up == 1' | urlencode }}"
+    use_proxy: false
+  register: monitoring_prometheus_response
+  until:
+    - monitoring_prometheus_response.status == 200
+    - monitoring_prometheus_response.json.data.result | length > 0
+  retries: 15
+  delay: 2
+
+- name: Wait for the seven-panel Grafana dashboard to be provisioned
+  ansible.builtin.uri:
+    url: http://127.0.0.1:3000/api/dashboards/uid/mongodb-lab1
+    use_proxy: false
+  register: monitoring_grafana_response
+  until:
+    - monitoring_grafana_response.status == 200
+    - monitoring_grafana_response.json.dashboard.uid == 'mongodb-lab1'
+    - monitoring_grafana_response.json.dashboard.panels | length == 7
+  retries: 15
+  delay: 2

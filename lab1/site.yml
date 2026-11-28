@@ -1,131 +1,60 @@
 ---
-- name: MongoDB lab demonstration
-  hosts: localhost
-  connection: local
-  gather_facts: false
+- name: Развернуть лабораторную MongoDB
+  hosts: mongodb_lab
   become: true
-  vars:
-    lab_cli: "{{ playbook_dir }}/lab.sh"
+  vars_files:
+    - "{{ lookup('ansible.builtin.env', 'LAB1_VAULT') | default('vault.yml', true) }}"
+
+  pre_tasks:
+    - name: Проверить платформу и пароли до изменений
+      ansible.builtin.import_role:
+        name: mongodb
+        tasks_from: preflight
+      tags: [always]
+
+  roles:
+    - role: mongodb
+      tags: [setup, mongodb]
+    - role: rbac
+      tags: [setup]
+    - role: backup
+      tags: [setup]
+    - role: monitoring
+      tags: [setup, monitoring]
 
   tasks:
-    - name: Install and configure native services
-      tags: [never, setup]
-      block:
-        - name: Run provisioning
-          ansible.builtin.command:
-            argv: [bash, "{{ playbook_dir }}/provision.sh"]
-          register: setup_result
-        - name: Show provisioning result
-          ansible.builtin.debug:
-            var: setup_result.stdout_lines
+    - name: Проверить статус и доступ к MongoDB
+      ansible.builtin.import_role:
+        name: mongodb
+        tasks_from: checks
+      tags: [checks, health]
 
-    - name: Check MongoDB and monitoring
+    - name: Проверить сбор метрик и Grafana
+      ansible.builtin.import_role:
+        name: monitoring
+        tasks_from: checks
       tags: [checks]
-      block:
-        - name: Wait for authenticated checks and populated metrics
-          ansible.builtin.command:
-            argv: [bash, "{{ lab_cli }}", verify]
-          register: checks_result
-          changed_when: false
-          until: checks_result.rc == 0
-          retries: 18
-          delay: 5
-        - name: Show verification result
-          ansible.builtin.debug:
-            var: checks_result.stdout_lines
 
-    - name: Demonstrate role permissions
-      tags: [never, rbac]
-      block:
-        - name: Check grants revocations and prohibited operations
-          ansible.builtin.command:
-            argv: [bash, "{{ lab_cli }}", roles]
-          register: roles_result
-          changed_when: false
-        - name: Show RBAC result
-          ansible.builtin.debug:
-            var: roles_result.stdout_lines
-
-    - name: Create three independent backups
-      tags: [never, backup]
-      block:
-        - name: Back up one database twice and both databases once
-          ansible.builtin.command:
-            argv: [bash, "{{ lab_cli }}", backup, "{{ item }}"]
-          loop: [one, one, all]
-          register: backups_result
-        - name: Confirm three distinct ready paths
-          ansible.builtin.assert:
-            that:
-              - backups_result.results | map(attribute='stdout') | unique | length == 3
-            success_msg: Three independent backups completed.
-        - name: Inspect actual BSON files in every backup
-          ansible.builtin.find:
-            paths: "{{ item.stdout | trim }}/dump"
-            patterns: '*.bson'
-            recurse: true
-          loop: "{{ backups_result.results }}"
-          loop_control:
-            label: "{{ item.item }}: {{ item.stdout | trim }}"
-          register: backup_files
-        - name: Show backup paths and contents
-          ansible.builtin.debug:
-            msg:
-              scope: "{{ item.item.item }}"
-              path: "{{ item.item.stdout | trim }}"
-              bson_files: "{{ item.files | map(attribute='path') | list }}"
-          loop: "{{ backup_files.results }}"
-          loop_control:
-            label: "{{ item.item.stdout | trim }}"
-
-    - name: Demonstrate stop start and restart
+    - name: Показать остановку, запуск и перезапуск MongoDB
+      ansible.builtin.import_role:
+        name: mongodb
+        tasks_from: lifecycle
       tags: [never, lifecycle]
-      block:
-        - name: Stop MongoDB and prove ping is unavailable
-          ansible.builtin.command:
-            argv: [bash, "{{ lab_cli }}", stop]
-          register: stop_result
-        - name: Show stop result
-          ansible.builtin.debug:
-            var: stop_result.stdout_lines
-      always:
-        - name: Start and restart MongoDB
-          ansible.builtin.command:
-            argv: [bash, "{{ lab_cli }}", "{{ item }}"]
-          loop: [start, restart]
-          register: lifecycle_result
-        - name: Show lifecycle result
-          ansible.builtin.debug:
-            msg: "{{ item.stdout_lines }}"
-          loop: "{{ lifecycle_result.results }}"
-          loop_control:
-            label: "{{ item.item }}"
 
-    - name: Demonstrate collection restore from a fresh backup
+    - name: Показать назначение, изменение и отзыв ролей
+      ansible.builtin.import_role:
+        name: rbac
+        tasks_from: demo
+      tags: [never, rbac]
+
+    - name: Создать три независимые резервные копии
+      ansible.builtin.import_role:
+        name: backup
+        tasks_from: demo
+      tags: [never, backup]
+
+    - name: Удалить и восстановить учебную коллекцию
+      ansible.builtin.import_role:
+        name: backup
+        tasks_from: restore
       tags: [never, restore]
-      block:
-        - name: Create the dedicated restore source
-          ansible.builtin.command:
-            argv: [bash, "{{ lab_cli }}", backup, one]
-          register: restore_backup
-        - name: Show fresh restore source
-          ansible.builtin.debug:
-            msg: "Fresh backup: {{ restore_backup.stdout | trim }}"
-        - name: Restore only lab_catalog.books and verify full contents
-          ansible.builtin.command:
-            argv: [bash, "{{ lab_cli }}", restore-demo, "{{ restore_backup.stdout | trim }}"]
-          register: restore_result
-        - name: Show restore result
-          ansible.builtin.debug:
-            var: restore_result.stdout_lines
-
-    - name: Generate bounded synthetic load
-      tags: [never, load]
-      block:
-        - name: Run the existing load command
-          ansible.builtin.command:
-            argv: [bash, "{{ lab_cli }}", load, "{{ load_seconds | default(90) | string }}"]
-          register: load_result
-        - name: Show load interval and iteration count
-          ansible.builtin.debug:
-            var: load_result.stdout_lines

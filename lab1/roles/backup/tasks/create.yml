@@ -1,0 +1,53 @@
+---
+- name: Allocate a unique timestamped directory for this backup
+  ansible.builtin.tempfile:
+    path: "{{ backup_root }}"
+    state: directory
+    prefix: "{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}-{{ backup_run_scope }}-"
+  register: backup_copy
+
+- name: Dump and verify a copy of the selected lab databases
+  vars:
+    backup_databases: "{{ ['lab_catalog', 'lab_archive'] if backup_run_scope == 'all' else ['lab_catalog'] }}"
+  block:
+    - name: Write one compressed MongoDB archive per database
+      ansible.builtin.command:
+        argv:
+          - mongodump
+          - "--config={{ backup_tools_config }}"
+          - "--db={{ item }}"
+          - "--archive={{ backup_copy.path }}/{{ item }}.archive.gz"
+          - --gzip
+      loop: "{{ backup_databases }}"
+      changed_when: true
+      no_log: true
+
+    - name: Verify gzip integrity for each archive
+      ansible.builtin.command:
+        argv: [gzip, -t, "{{ backup_copy.path }}/{{ item }}.archive.gz"]
+      loop: "{{ backup_databases }}"
+      changed_when: false
+
+    - name: Compute each archive checksum and size
+      ansible.builtin.stat:
+        path: "{{ backup_copy.path }}/{{ item }}.archive.gz"
+        checksum_algorithm: sha256
+        get_mime: false
+      loop: "{{ backup_databases }}"
+      register: backup_archives
+
+    - name: Show the completed archives and their SHA256 sums
+      ansible.builtin.debug:
+        msg: "{{ item.stat.path }} ({{ item.stat.size }} bytes, SHA256 {{ item.stat.checksum }})"
+      loop: "{{ backup_archives.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+  rescue:
+    - name: Remove the incomplete newly allocated backup directory
+      ansible.builtin.file:
+        path: "{{ backup_copy.path }}"
+        state: absent
+
+    - name: Report the failed MongoDB backup
+      ansible.builtin.fail:
+        msg: The new MongoDB archive failed creation or integrity checks. Earlier copies remain available.

@@ -1,0 +1,5 @@
+---
+- name: Перезапустить MongoDB после изменения конфигурации
+  ansible.builtin.systemd_service:
+    name: mongod
+    state: restarted

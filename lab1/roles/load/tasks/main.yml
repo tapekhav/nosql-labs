@@ -1,0 +1,28 @@
+---
+- name: Install the lab load script
+  become: true
+  ansible.builtin.copy:
+    src: load.py
+    dest: /opt/mongodb-lab/load.py
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Run four authenticated load workers against lab_archive.load_test
+  ansible.builtin.command:
+    argv:
+      - "{{ mongodb_python }}"
+      - /opt/mongodb-lab/load.py
+      - "{{ mongodb_host }}"
+      - "{{ mongodb_port | string }}"
+      - "{{ load_seconds | default(180) | string }}"
+    stdin: "{{ vault_lab.load }}"
+    stdin_add_newline: false
+  register: load_result
+  changed_when: not ansible_check_mode
+  no_log: true
+
+- name: Report the effective load interval and operation counts
+  ansible.builtin.debug:
+    msg: "{{ load_result.stdout | from_json }}"
+  when: not ansible_check_mode

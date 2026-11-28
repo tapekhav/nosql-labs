@@ -1,0 +1,110 @@
+---
+- name: Загрузить ключ репозитория MongoDB 8.0
+  ansible.builtin.get_url:
+    url: https://pgp.mongodb.com/server-8.0.asc
+    dest: /usr/share/keyrings/mongodb-server-8.0.asc
+    checksum: sha256:8c467ea138207ee8d0cbbce3e005c82c73c81b3263e7909bdc36b9a1feff14f6
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Настроить репозиторий MongoDB 8.0
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/mongodb-org-8.0.list
+    content: |
+      deb [arch=arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.asc] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse
+    owner: root
+    group: root
+    mode: "0644"
+  register: mongodb_repo
+
+- name: Получить список установленных пакетов
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Установить MongoDB, утилиты резервного копирования и поддержку venv
+  vars:
+    mongodb_packages: [ca-certificates, mongodb-org, python3-venv]
+  ansible.builtin.apt:
+    name: "{{ mongodb_packages }}"
+    state: present
+    update_cache: "{{ mongodb_repo.changed or (mongodb_packages | difference(ansible_facts.packages.keys() | list) | length > 0) }}"
+    install_recommends: false
+    policy_rc_d: 101
+
+- name: Установить PyMongo 4 в виртуальное окружение
+  ansible.builtin.pip:
+    name: "pymongo>=4,<5"
+    virtualenv: "{{ mongodb_python | dirname | dirname }}"
+    virtualenv_command: /usr/bin/python3 -m venv
+    state: present
+
+- name: Настроить авторизацию и loopback для MongoDB
+  ansible.builtin.template:
+    src: mongod.conf.j2
+    dest: /etc/mongod.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Перезапустить MongoDB после изменения конфигурации
+
+- name: Применить конфигурацию перед проверкой подключения
+  ansible.builtin.meta: flush_handlers
+
+- name: Запустить mongod и включить автозапуск
+  ansible.builtin.systemd_service:
+    name: mongod
+    enabled: true
+    state: started
+
+- name: Дождаться порта MongoDB
+  ansible.builtin.wait_for:
+    host: "{{ mongodb_host }}"
+    port: "{{ mongodb_port }}"
+    timeout: 30
+  when: not ansible_check_mode
+
+- name: Настроить первого администратора
+  when: not ansible_check_mode
+  block:
+    - name: Проверить текущего администратора
+      ansible.builtin.import_tasks: probe.yml
+
+    - name: Проверить результат перед попыткой первой регистрации
+      ansible.builtin.assert:
+        that:
+          - mongodb_admin_probe.rc is defined
+          - mongodb_admin_probe.rc in [0, 18]
+        fail_msg: "MongoDB недоступна или запущена без требуемой конфигурации авторизации."
+        quiet: true
+
+    - name: Создать администратора чистой установки
+      when: mongodb_admin_probe.rc == 18
+      block:
+        - name: Зарегистрировать первого администратора через исключение localhost
+          community.mongodb.mongodb_user:
+            login_host: "{{ mongodb_host }}"
+            login_port: "{{ mongodb_port }}"
+            database: admin
+            name: "{{ mongodb_admin_user }}"
+            password: "{{ vault_lab.admin }}"
+            roles: [root]
+            update_password: always
+            state: present
+          vars:
+            ansible_python_interpreter: "{{ mongodb_python }}"
+          no_log: true
+
+        - name: Подтвердить авторизацию после создания администратора
+          ansible.builtin.include_tasks: probe.yml
+
+      rescue:
+        - name: Сообщить о недоступности первой регистрации
+          ansible.builtin.fail:
+            msg: "Не удалось создать первого администратора. Для существующей установки используйте её пароль в Vault."
+
+    - name: Подтвердить доступ администратора
+      ansible.builtin.assert:
+        that: mongodb_admin_probe.rc == 0
+        fail_msg: "Не удалось войти в MongoDB как {{ mongodb_admin_user }} с паролем из Vault."
+        quiet: true

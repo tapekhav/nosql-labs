@@ -1,0 +1,229 @@
+{
+  "uid": "mongodb-lab1",
+  "title": "MongoDB lab 1",
+  "schemaVersion": 39,
+  "version": 2,
+  "editable": false,
+  "refresh": "5s",
+  "timezone": "utc",
+  "time": {
+    "from": "now-10m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "MongoDB availability",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1.15
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "mongodb_up",
+          "legendFormat": "MongoDB"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Current connections",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "mongodb_ss_connections{conn_type=\"current\"}",
+          "legendFormat": "Current"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "CRUD operations",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(mongodb_ss_opcounters{legacy_op_type=~\"insert|query|update|delete\"}[30s])",
+          "legendFormat": "{{legacy_op_type}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Network throughput",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(mongodb_ss_network_bytesIn[30s])",
+          "legendFormat": "Received"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(mongodb_ss_network_bytesOut[30s])",
+          "legendFormat": "Sent"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Resident memory",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "mongodb_ss_mem_resident * 1024 * 1024",
+          "legendFormat": "MongoDB"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "WiredTiger cache pages read",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: pages/s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(mongodb_ss_wt_cache_pages_read_into_cache[1m])",
+          "legendFormat": "Pages read into cache"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Average operation latency",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "µs",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(mongodb_ss_opLatencies_latency{op_type=\"reads\"}[1m]) / rate(mongodb_ss_opLatencies_ops{op_type=\"reads\"}[1m])",
+          "legendFormat": "Reads"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(mongodb_ss_opLatencies_latency{op_type=\"writes\"}[1m]) / rate(mongodb_ss_opLatencies_ops{op_type=\"writes\"}[1m])",
+          "legendFormat": "Writes"
+        }
+      ]
+    }
+  ]
+}

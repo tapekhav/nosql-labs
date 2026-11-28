@@ -1,0 +1,87 @@
+---
+- name: Read the MongoDB exporter binary checksum
+  ansible.builtin.stat:
+    path: /usr/local/bin/mongodb_exporter
+    checksum_algorithm: sha256
+  register: monitoring_exporter_binary
+
+- name: Install the pinned MongoDB exporter
+  when: monitoring_exporter_binary.stat.checksum | default('') != monitoring_exporter_sha256
+  vars:
+    monitoring_exporter_archive: mongodb_exporter-0.54.0.linux-arm64
+  block:
+    - name: Download and verify the MongoDB exporter archive
+      ansible.builtin.get_url:
+        url: "https://github.com/percona/mongodb_exporter/releases/download/v0.54.0/{{ monitoring_exporter_archive }}.tar.gz"
+        dest: "/var/cache/mongodb-lab/{{ monitoring_exporter_archive }}.tar.gz"
+        checksum: sha256:79cb0d5137cc439d9ad385fe23667273d4f9c5a960c33141ed99b85e28172552
+        mode: '0644'
+        timeout: 90
+
+    - name: Extract the exporter binary from the verified archive
+      ansible.builtin.unarchive:
+        src: "/var/cache/mongodb-lab/{{ monitoring_exporter_archive }}.tar.gz"
+        dest: /var/cache/mongodb-lab
+        remote_src: true
+        include:
+          - "{{ monitoring_exporter_archive }}/mongodb_exporter"
+
+    - name: Read the extracted exporter binary checksum
+      ansible.builtin.stat:
+        path: "/var/cache/mongodb-lab/{{ monitoring_exporter_archive }}/mongodb_exporter"
+        checksum_algorithm: sha256
+      register: monitoring_exporter_extracted
+
+    - name: Verify the extracted exporter binary
+      ansible.builtin.assert:
+        that: monitoring_exporter_extracted.stat.checksum | default('') == monitoring_exporter_sha256
+
+    - name: Install the verified exporter binary
+      ansible.builtin.copy:
+        src: "/var/cache/mongodb-lab/{{ monitoring_exporter_archive }}/mongodb_exporter"
+        dest: /usr/local/bin/mongodb_exporter
+        owner: root
+        group: root
+        mode: '0755'
+        remote_src: true
+      notify: Restart MongoDB exporter
+
+- name: Ensure the exporter binary is executable
+  ansible.builtin.file:
+    path: /usr/local/bin/mongodb_exporter
+    owner: root
+    group: root
+    mode: '0755'
+  notify: Restart MongoDB exporter
+
+- name: Create the MongoDB exporter service group
+  ansible.builtin.group:
+    name: mongodb-exporter
+    system: true
+
+- name: Create the MongoDB exporter service account
+  ansible.builtin.user:
+    name: mongodb-exporter
+    group: mongodb-exporter
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Configure the exporter credentials
+  ansible.builtin.template:
+    src: exporter.conf.j2
+    dest: /var/lib/mongodb-lab/exporter.conf
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  notify: Restart MongoDB exporter
+
+- name: Configure the MongoDB exporter unit
+  ansible.builtin.copy:
+    src: mongodb-exporter.service
+    dest: /etc/systemd/system/mongodb-exporter.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart MongoDB exporter

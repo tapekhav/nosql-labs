@@ -1,0 +1,10 @@
+---
+vault_lab:
+  admin: ""
+  reader: ""
+  writer: ""
+  temporary: ""
+  monitor: ""
+  grafana: ""
+  backup: ""
+  load: ""

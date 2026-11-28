@@ -1,0 +1,67 @@
+---
+- name: Restore the books collection from a fresh compressed MongoDB backup
+  vars:
+    backup_run_scope: one
+    backup_restore_stage: "restore_books_{{ backup_copy.path | basename | regex_replace('[^A-Za-z0-9_]', '_') }}"
+    backup_restore_args:
+      - mongorestore
+      - "--config={{ backup_tools_config }}"
+      - "--archive={{ backup_copy.path }}/lab_catalog.archive.gz"
+      - --gzip
+      - --stopOnError
+      - --nsInclude=lab_catalog.books
+    backup_restore_connection:
+      host: "{{ mongodb_host }}"
+      port: "{{ mongodb_port }}"
+      user: "{{ mongodb_admin_user }}"
+      password: "{{ vault_lab.admin }}"
+      stage: "{{ backup_restore_stage }}"
+  when: not ansible_check_mode
+  block:
+    - name: Take the fresh backup of lab_catalog
+      ansible.builtin.include_tasks: create.yml
+
+    - name: Restore books into a staging collection to verify the archive
+      ansible.builtin.command:
+        argv: "{{ backup_restore_args + ['--nsFrom=lab_catalog.books', '--nsTo=lab_catalog.' ~ backup_restore_stage] }}"
+      changed_when: true
+      no_log: true
+
+    - name: Compare books with the verified staging collection and confirm deletion of the original
+      ansible.builtin.command:
+        argv:
+          - "{{ mongodb_python }}"
+          - -c
+          - "{{ lookup('ansible.builtin.file', role_path ~ '/files/restore.py') }}"
+          - drop
+        stdin: "{{ backup_restore_connection | to_json }}"
+      register: backup_restore_before
+      changed_when: true
+      no_log: true
+
+    - name: Show the removed collection and protected staging copy
+      ansible.builtin.debug:
+        msg: "Confirmed absent lab_catalog.books. Verified staging copy is lab_catalog.{{ backup_restore_stage }}."
+
+    - name: Restore only the deleted books collection to its original namespace
+      ansible.builtin.command:
+        argv: "{{ backup_restore_args }}"
+      changed_when: true
+      no_log: true
+
+    - name: Compare all recovered books and confirm that private_notes did not change
+      ansible.builtin.command:
+        argv:
+          - "{{ mongodb_python }}"
+          - -c
+          - "{{ lookup('ansible.builtin.file', role_path ~ '/files/restore.py') }}"
+          - verify
+        stdin: "{{ backup_restore_connection | combine({'before': backup_restore_before.stdout | from_json}) | to_json }}"
+      changed_when: true
+      no_log: true
+
+    - name: Show the verified document count and digest
+      ansible.builtin.debug:
+        msg: >-
+          Restored {{ (backup_restore_before.stdout | from_json).books.count }} books with SHA256
+          {{ (backup_restore_before.stdout | from_json).books.sha256 }}. The private_notes collection is unchanged.

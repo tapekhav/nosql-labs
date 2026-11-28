@@ -1,0 +1,120 @@
+---
+- name: Demonstrate collection-scoped MongoDB access and temporary account deletion
+  vars:
+    ansible_python_interpreter: "{{ mongodb_python }}"
+  module_defaults:
+    community.mongodb.mongodb_role: &lab_demo_login
+      login_host: "{{ mongodb_host }}"
+      login_port: "{{ mongodb_port }}"
+      login_database: admin
+      login_user: "{{ mongodb_admin_user }}"
+      login_password: "{{ vault_lab.admin }}"
+    community.mongodb.mongodb_user: *lab_demo_login
+  when: not ansible_check_mode
+  block:
+    - name: Check whether the reserved user name is already in use
+      community.mongodb.mongodb_user:
+        database: lab_catalog
+        name: lab_temporary
+        state: absent
+      check_mode: true
+      register: rbac_temporary_user_exists
+      no_log: true
+
+    - name: Check whether the reserved role name is already in use
+      community.mongodb.mongodb_role:
+        database: lab_catalog
+        name: temporary_reader
+        state: absent
+      check_mode: true
+      register: rbac_temporary_role_exists
+      no_log: true
+
+    - name: Protect any pre-existing temporary accounts or roles
+      ansible.builtin.assert:
+        that:
+          - not rbac_temporary_user_exists.changed
+          - not rbac_temporary_role_exists.changed
+        fail_msg: The reserved lab_temporary user and temporary_reader role must be free for this demonstration.
+
+    - name: Exercise permissions and clean up temporary access
+      block:
+        - name: Create the temporary_reader role
+          community.mongodb.mongodb_role:
+            database: lab_catalog
+            name: temporary_reader
+            privileges:
+              - resource: {db: lab_catalog, collection: books}
+                actions: [find]
+          register: rbac_temporary_role
+          no_log: true
+
+        - name: Create lab_temporary with temporary_reader
+          community.mongodb.mongodb_user:
+            database: lab_catalog
+            name: lab_temporary
+            password: "{{ vault_lab.temporary }}"
+            update_password: on_create
+            roles: [temporary_reader]
+          register: rbac_temporary_user
+          no_log: true
+
+        - name: Verify grants, revocations, role edits and scope using separate connections
+          ansible.builtin.command:
+            argv:
+              - "{{ mongodb_python }}"
+              - -c
+              - "{{ lookup('ansible.builtin.file', role_path ~ '/files/permissions.py') }}"
+            stdin: >-
+              {{ {'host': mongodb_host, 'port': mongodb_port, 'admin_user': mongodb_admin_user,
+                  'admin': vault_lab.admin, 'reader': vault_lab.reader, 'writer': vault_lab.writer,
+                  'temporary': vault_lab.temporary} | to_json }}
+          changed_when: true
+          no_log: true
+      always:
+        # Revoke access even when the demonstration fails, only for entities created by this run.
+        - name: Remove lab_temporary
+          community.mongodb.mongodb_user:
+            database: lab_catalog
+            name: lab_temporary
+            state: absent
+          when: rbac_temporary_user.changed | default(false)  # noqa: no-handler
+          no_log: true
+
+        - name: Remove temporary_reader
+          community.mongodb.mongodb_role:
+            database: lab_catalog
+            name: temporary_reader
+            state: absent
+          when: rbac_temporary_role.changed | default(false)  # noqa: no-handler
+          no_log: true
+
+    - name: Verify the temporary user and role are gone
+      block:
+        - name: Look for the deleted user
+          community.mongodb.mongodb_user:
+            database: lab_catalog
+            name: lab_temporary
+            state: absent
+          check_mode: true
+          register: rbac_temporary_user_exists
+          no_log: true
+
+        - name: Look for the deleted role
+          community.mongodb.mongodb_role:
+            database: lab_catalog
+            name: temporary_reader
+            state: absent
+          check_mode: true
+          register: rbac_temporary_role_exists
+          no_log: true
+
+        - name: Report the demonstrated permissions and deletion
+          ansible.builtin.assert:
+            that:
+              - not rbac_temporary_user_exists.changed
+              - not rbac_temporary_role_exists.changed
+            success_msg: >-
+              Books read, access revoked and reassigned, insert granted and narrowed again.
+              Private notes and prohibited writes returned Unauthorized (13).
+              Events CRUD verified, and lab_temporary and temporary_reader were deleted.

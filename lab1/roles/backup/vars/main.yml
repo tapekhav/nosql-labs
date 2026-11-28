@@ -1,0 +1,3 @@
+---
+backup_root: /var/lib/mongodb-lab/backups
+backup_tools_config: "{{ backup_root }}/.tools.yml"

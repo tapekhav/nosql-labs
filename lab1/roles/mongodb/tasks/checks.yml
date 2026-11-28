@@ -1,0 +1,20 @@
+---
+- name: Получить состояние служб
+  ansible.builtin.service_facts:
+
+- name: Показать статус mongod
+  ansible.builtin.debug:
+    msg: "mongod: {{ ansible_facts.services.get('mongod.service', {}).get('state', 'not-found') }}"
+
+- name: Проверить аутентифицированное подключение к MongoDB
+  ansible.builtin.import_tasks: probe.yml
+  when: not ansible_check_mode
+
+- name: Показать результат проверки MongoDB
+  ansible.builtin.assert:
+    that:
+      - mongodb_admin_probe.rc is defined
+      - mongodb_admin_probe.rc == 0
+    success_msg: "MongoDB доступна, авторизация включена."
+    fail_msg: "MongoDB недоступна, проверьте mongod и пароль администратора в Vault."
+  when: not ansible_check_mode

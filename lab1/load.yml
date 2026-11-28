@@ -1,0 +1,8 @@
+---
+- name: Generate synthetic MongoDB load
+  hosts: mongodb_lab
+  gather_facts: false
+  vars_files:
+    - "{{ lookup('ansible.builtin.env', 'LAB1_VAULT') | default('vault.yml', true) }}"
+  roles:
+    - load

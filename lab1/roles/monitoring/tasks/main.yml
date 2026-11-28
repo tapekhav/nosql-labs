@@ -1,0 +1,41 @@
+---
+- name: Read installed monitoring packages
+  ansible.builtin.package_facts:
+
+- name: Create the monitoring package cache
+  ansible.builtin.file:
+    path: /var/cache/mongodb-lab
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Secure the lab service environment directory
+  ansible.builtin.file:
+    path: /var/lib/mongodb-lab
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Configure MongoDB exporter
+  ansible.builtin.import_tasks: exporter.yml
+
+- name: Configure Prometheus
+  ansible.builtin.import_tasks: prometheus.yml
+
+- name: Configure Grafana
+  ansible.builtin.import_tasks: grafana.yml
+
+- name: Apply changed monitoring configurations
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the monitoring services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - mongodb-exporter
+    - prometheus
+    - grafana-server

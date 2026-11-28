@@ -1,0 +1,31 @@
+---
+- name: Проверить аутентифицированный доступ к настройкам MongoDB
+  ansible.builtin.command:
+    argv:
+      - "{{ mongodb_python }}"
+      - -c
+      - |
+        import sys
+        from pymongo import MongoClient
+        from pymongo.errors import OperationFailure
+
+        host, port, user = sys.argv[1:]
+        try:
+            with MongoClient(host, int(port), username=user, password=sys.stdin.read(),
+                             authSource="admin", serverSelectionTimeoutMS=3000) as client:
+                security = client.admin.command("getCmdLineOpts")["parsed"].get("security", {})
+                if security.get("authorization") != "enabled":
+                    sys.exit(3)
+        except OperationFailure as error:
+            if error.code == 18:
+                sys.exit(18)
+            raise
+      - "{{ mongodb_host }}"
+      - "{{ mongodb_port | string }}"
+      - "{{ mongodb_admin_user }}"
+    stdin: "{{ vault_lab.admin }}"
+    stdin_add_newline: false
+  register: mongodb_admin_probe
+  changed_when: false
+  failed_when: false
+  no_log: true

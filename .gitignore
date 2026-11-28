@@ -13,3 +13,6 @@ credentials.json
 backups/
 *.bson
 *.tar.gz
+/lab1/vault.yml
+/lab1/.vault-pass
+/lab1/.ansible/

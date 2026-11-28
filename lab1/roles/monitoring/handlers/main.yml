@@ -1,0 +1,18 @@
+---
+- name: Restart MongoDB exporter
+  ansible.builtin.systemd_service:
+    name: mongodb-exporter
+    daemon_reload: true
+    state: restarted
+
+- name: Restart Prometheus
+  ansible.builtin.systemd_service:
+    name: prometheus
+    daemon_reload: true
+    state: restarted
+
+- name: Restart Grafana
+  ansible.builtin.systemd_service:
+    name: grafana-server
+    daemon_reload: true
+    state: restarted
