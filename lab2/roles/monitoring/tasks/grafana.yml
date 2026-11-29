@@ -1,0 +1,56 @@
+---
+- name: Install Grafana OSS when the package is absent
+  when: "'grafana' not in ansible_facts.packages"
+  block:
+    - name: Download and verify the Grafana ARM64 package
+      ansible.builtin.get_url:
+        url: https://github.com/grafana/grafana/releases/download/v13.3.1/grafana_13.3.1_42849527790_linux_arm64.deb
+        dest: /var/cache/grafana_13.3.1_arm64.deb
+        checksum: sha256:6b27669256c622014cb413dd26bc53d2a669948427aacc3d22e675b354056ae7
+        mode: '0644'
+        timeout: 90
+
+    - name: Install the verified Grafana package
+      ansible.builtin.apt:
+        deb: /var/cache/grafana_13.3.1_arm64.deb
+        install_recommends: false
+        policy_rc_d: 101
+
+- name: Create Grafana provisioning and lab unit drop-in directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /etc/grafana/provisioning/datasources
+    - /etc/grafana/provisioning/dashboards
+    - /etc/systemd/system/grafana-server.service.d
+    - /var/lib/grafana/dashboards
+
+- name: Configure the Grafana service environment
+  ansible.builtin.template:
+    src: grafana.conf.j2
+    dest: /etc/grafana/lab2.conf
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  notify: Restart Lab 2 Grafana
+
+- name: Configure the Grafana provisioning files and lab unit drop-in
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - {src: grafana.service.conf, dest: /etc/systemd/system/grafana-server.service.d/lab.conf}
+    - {src: grafana-datasource.yml, dest: /etc/grafana/provisioning/datasources/lab.yml}
+    - {src: grafana-provider.yml, dest: /etc/grafana/provisioning/dashboards/lab.yml}
+    - {src: grafana-dashboard.json, dest: /var/lib/grafana/dashboards/lab.json}
+  loop_control:
+    label: "{{ item.dest }}"
+  notify: Restart Lab 2 Grafana

@@ -1,0 +1,61 @@
+---
+- name: Установить узлы OpenSearch
+  hosts: opensearch_nodes
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: opensearch
+      tags: [cluster]
+
+- name: Настроить безопасность и Dashboards
+  hosts: os-hot
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - "{{ lookup('ansible.builtin.env', 'LAB2_VAULT') | default('vault.yml', true) }}"
+  tasks:
+    - name: Инициализировать Security и запустить Dashboards
+      ansible.builtin.import_role:
+        name: opensearch
+        tasks_from: security
+      tags: [cluster]
+
+    - name: Настроить роли и пользователей
+      ansible.builtin.include_role:
+        name: rbac
+        apply:
+          tags: [rbac]
+      tags: [rbac]
+
+    - name: Настроить сбор и хранение логов
+      ansible.builtin.include_role:
+        name: logs
+        apply:
+          tags: [logs]
+      tags: [logs]
+
+- name: Настроить мониторинг
+  hosts: os-warm
+  become: true
+  vars_files:
+    - "{{ lookup('ansible.builtin.env', 'LAB2_VAULT') | default('vault.yml', true) }}"
+  tasks:
+    - name: Развернуть Prometheus и Grafana
+      ansible.builtin.include_role:
+        name: monitoring
+        apply:
+          tags: [monitoring]
+      tags: [monitoring]
+
+- name: Проверить сбор логов и границы доступа
+  hosts: os-hot
+  become: true
+  vars_files:
+    - "{{ lookup('ansible.builtin.env', 'LAB2_VAULT') | default('vault.yml', true) }}"
+  tasks:
+    - name: Выполнить сквозные проверки OpenSearch
+      ansible.builtin.import_role:
+        name: logs
+        tasks_from: checks
+      when: not ansible_check_mode
+      tags: [logs, checks]

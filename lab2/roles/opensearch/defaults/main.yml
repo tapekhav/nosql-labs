@@ -1,0 +1,8 @@
+---
+opensearch_version: 3.8.0
+opensearch_exporter_version: 3.8.0.0
+opensearch_pki_dir: /var/lib/lab2-pki
+opensearch_certs_dir: /etc/opensearch/certs
+opensearch_dashboard_certs_dir: /etc/opensearch-dashboards/certs
+opensearch_package_file: "{{ opensearch_package }}-{{ opensearch_version }}-linux-arm64.deb"
+opensearch_package_url: "https://artifacts.opensearch.org/releases/bundle/{{ opensearch_package }}/{{ opensearch_version }}/{{ opensearch_package_file }}"

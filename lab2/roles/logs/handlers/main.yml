@@ -1,0 +1,11 @@
+---
+- name: Перечитать конфигурацию Nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: reloaded
+
+- name: Перезапустить Fluent Bit
+  ansible.builtin.systemd_service:
+    name: fluent-bit
+    daemon_reload: true
+    state: restarted

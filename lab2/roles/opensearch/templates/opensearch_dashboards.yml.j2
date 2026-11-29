@@ -1,0 +1,13 @@
+server.host: 0.0.0.0
+server.port: 5601
+server.ssl.enabled: true
+server.ssl.certificate: {{ opensearch_dashboard_certs_dir }}/dashboards.pem
+server.ssl.key: {{ opensearch_dashboard_certs_dir }}/dashboards-key.pem
+opensearch.hosts: ["https://127.0.0.1:9200"]
+opensearch.ssl.verificationMode: full
+opensearch.ssl.certificateAuthorities: ["{{ opensearch_dashboard_certs_dir }}/root-ca.pem"]
+opensearch.username: kibanaserver
+opensearch.password: {{ vault_lab2.dashboards | to_json }}
+opensearch.requestHeadersAllowlist: [authorization, securitytenant]
+opensearch_security.cookie.secure: true
+status.allowAnonymous: true

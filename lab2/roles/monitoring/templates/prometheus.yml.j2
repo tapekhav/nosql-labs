@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 10s
+scrape_configs:
+  - job_name: opensearch
+    scheme: https
+    metrics_path: /_prometheus/metrics
+    basic_auth:
+      username: lab_monitor
+      password_file: /etc/prometheus/opensearch-password
+    tls_config:
+      ca_file: /etc/prometheus/opensearch-ca.pem
+    static_configs:
+{% for node in groups.opensearch_nodes %}
+      - targets: ["{{ hostvars[node].ansible_facts[hostvars[node].lab2_interface].ipv4.address }}:9200"]
+        labels:
+          node: "{{ node }}"
+{% endfor %}

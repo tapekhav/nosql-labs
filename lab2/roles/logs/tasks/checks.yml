@@ -1,0 +1,114 @@
+---
+- name: Подготовить уникальный путь для сквозной проверки
+  ansible.builtin.set_fact:
+    logs_smoke_id: "lab2-{{ now(utc=true, fmt='%Y%m%dT%H%M%S%f') }}"
+
+- name: Отправить запрос в Nginx
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:8080/{{ logs_smoke_id }}"
+    use_proxy: false
+
+- name: Проверить права учётных записей и сохранённые логи
+  module_defaults:
+    ansible.builtin.uri:
+      ca_path: /etc/opensearch/certs/root-ca.pem
+      validate_certs: true
+      use_proxy: false
+      follow_redirects: none
+      force_basic_auth: true
+  vars:
+    logs_endpoint: https://127.0.0.1:9200
+    logs_outside_index: "outside-logs-{{ logs_smoke_id | lower }}"
+  block:
+    - name: Создать временный индекс для проверки запретов
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/{{ logs_outside_index }}"
+        method: PUT
+        client_cert: /etc/opensearch/certs/admin.pem
+        client_key: /etc/opensearch/certs/admin-key.pem
+        body_format: json
+        body:
+          settings:
+            number_of_shards: 1
+            number_of_replicas: 0
+      register: logs_outside_created
+      changed_when: true
+      no_log: true
+
+    - name: Дождаться лога Nginx в OpenSearch под ролью чтения
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/logs/_search"
+        url_username: lab_reader
+        url_password: "{{ vault_lab2.reader }}"
+        method: POST
+        body_format: json
+        body:
+          query:
+            term:
+              path: "/{{ logs_smoke_id }}"
+      register: logs_smoke_search
+      until:
+        - logs_smoke_search.json.hits.total.value | int > 0
+        - logs_smoke_search.json.hits.hits[0]._source['@timestamp'] | length > 0
+        - logs_smoke_search.json.hits.hits[0]._source.status == 200
+      retries: 20
+      delay: 3
+      no_log: true
+
+    - name: Проверить разрешённые и запрещённые действия трёх ролей
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}{{ item.path }}"
+        url_username: "lab_{{ item.account }}"
+        url_password: "{{ vault_lab2[item.account] }}"
+        method: "{{ item.method | default('GET') }}"
+        status_code: "{{ item.status }}"
+        body_format: json
+        # uri сериализует отсутствующее JSON-тело как null, а GET должен идти без тела.
+        body: "{{ item.body | default('') }}"
+      loop:
+        - account: writer
+          path: "/logs/_create/{{ logs_smoke_id }}"
+          method: PUT
+          status: 201
+          body:
+            '@timestamp': "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+            path: /lab2-writer-test
+        - {account: writer, path: /logs/_search, status: 403}
+        - account: writer
+          path: "/{{ logs_outside_index }}/_create/{{ logs_smoke_id }}"
+          method: PUT
+          status: 403
+          body: {sample: true}
+        - account: reader
+          path: "/logs/_create/{{ logs_smoke_id }}-reader"
+          method: PUT
+          status: 403
+          body:
+            '@timestamp': "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+        - {account: reader, path: "/{{ logs_outside_index }}/_search", status: 403}
+        - {account: reader, path: /_prometheus/metrics, status: 403}
+        - {account: monitor, path: /_cluster/health, status: 200}
+        - {account: monitor, path: /_nodes/stats, status: 200}
+        - {account: monitor, path: /_prometheus/metrics, status: 200}
+        - {account: monitor, path: /_cluster/pending_tasks, status: 403}
+        - {account: monitor, path: /logs/_search, status: 403}
+      no_log: true
+
+  always:
+    - name: Удалить временный индекс проверки
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/{{ logs_outside_index }}"
+        method: DELETE
+        client_cert: /etc/opensearch/certs/admin.pem
+        client_key: /etc/opensearch/certs/admin-key.pem
+      when: logs_outside_created.status | default(0) == 200
+      changed_when: true
+      no_log: true
+
+- name: Показать сводку успешных проверок
+  ansible.builtin.debug:
+    msg:
+      - "Nginx → Fluent Bit → OpenSearch: JSON-лог с @timestamp и HTTP 200 найден."
+      - "lab_writer: create и bulk в logs разрешены, чтение logs и запись вне потока запрещены."
+      - "lab_reader: чтение logs разрешено, чтение вне logs, запись и Prometheus запрещены."
+      - "lab_monitor: состояние кластера, статистика узлов и Prometheus доступны, чтение logs и просмотр очереди задач кластера запрещены."

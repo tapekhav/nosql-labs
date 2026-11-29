@@ -1,0 +1,62 @@
+---
+- name: Создать закрытый каталог центра сертификации
+  ansible.builtin.file:
+    path: "{{ opensearch_pki_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  run_once: true
+  delegate_to: os-hot
+
+- name: Выпустить сертификаты на Hot
+  ansible.builtin.script:
+    cmd: >-
+      issue-certificates.sh {{ opensearch_pki_dir | quote }}
+      {{ hostvars['os-hot'].lab2_node_ip | quote }}
+      {{ hostvars['os-warm'].lab2_node_ip | quote }}
+  register: opensearch_issue_certificates
+  changed_when: "'changed' in opensearch_issue_certificates.stdout_lines"
+  run_once: true
+  delegate_to: os-hot
+
+- name: Создать каталог сертификатов OpenSearch
+  ansible.builtin.file:
+    path: "{{ opensearch_certs_dir }}"
+    state: directory
+    owner: root
+    group: opensearch
+    mode: "0750"
+
+- name: Получить CA и собственный сертификат узла
+  ansible.builtin.slurp:
+    src: "{{ opensearch_pki_dir }}/{{ item.source }}"
+  loop:
+    - { source: root-ca.pem, destination: root-ca.pem }
+    - { source: "{{ inventory_hostname }}.pem", destination: node.pem }
+    - { source: "{{ inventory_hostname }}-key.pem", destination: node-key.pem }
+  register: opensearch_node_certificates
+  delegate_to: os-hot
+  no_log: true
+
+- name: Установить CA и собственный сертификат узла
+  ansible.builtin.copy:
+    content: "{{ item.content | b64decode }}"
+    dest: "{{ opensearch_certs_dir }}/{{ item.item.destination }}"
+    owner: root
+    group: opensearch
+    mode: "0640"
+  loop: "{{ opensearch_node_certificates.results }}"
+  no_log: true
+  notify: Перезапустить OpenSearch
+
+- name: Установить сертификат администратора на Hot
+  ansible.builtin.copy:
+    src: "{{ opensearch_pki_dir }}/{{ item }}"
+    dest: "{{ opensearch_certs_dir }}/{{ item }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0600"
+  loop: [admin.pem, admin-key.pem]
+  when: inventory_hostname == 'os-hot'

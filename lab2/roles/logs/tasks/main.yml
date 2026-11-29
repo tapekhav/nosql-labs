@@ -1,0 +1,116 @@
+---
+- name: Настроить жизненный цикл потока logs
+  module_defaults:
+    ansible.builtin.uri:
+      ca_path: /etc/opensearch/certs/root-ca.pem
+      client_cert: /etc/opensearch/certs/admin.pem
+      client_key: /etc/opensearch/certs/admin-key.pem
+      validate_certs: true
+      use_proxy: false
+      follow_redirects: none
+  vars:
+    logs_endpoint: https://127.0.0.1:9200
+    logs_policy: "{{ (lookup('ansible.builtin.file', 'policy.yml') | from_yaml).policy }}"
+    logs_template: "{{ lookup('ansible.builtin.file', 'template.yml') | from_yaml }}"
+    logs_policy_description: "Хранение логов Nginx ({{ logs_policy | to_json | hash('sha256') }})"
+    logs_template_meta:
+      revision: "{{ logs_template | to_json | hash('sha256') }}"
+  block:
+    - name: Прочитать параметры планировщика ISM
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/_cluster/settings?flat_settings=true"
+      register: logs_cluster_settings
+      no_log: true
+
+    - name: Выставить период 1 минуту и отключить разброс
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/_cluster/settings"
+        method: PUT
+        body_format: json
+        body:
+          persistent:
+            plugins.index_state_management.job_interval: 1
+            plugins.index_state_management.jitter: 0
+      when: >-
+        logs_cluster_settings.json.persistent.get('plugins.index_state_management.job_interval') | string != '1' or
+        logs_cluster_settings.json.persistent.get('plugins.index_state_management.jitter', '') | string
+        not in ['0', '0.0']
+      changed_when: true
+      no_log: true
+
+    - name: Прочитать политику ISM
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/_plugins/_ism/policies/lab2-logs"
+        status_code: [200, 404]
+      register: logs_installed_policy
+      no_log: true
+
+    - name: Сохранить политику ISM с контролем версии
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/_plugins/_ism/policies/lab2-logs{{ logs_policy_version }}"
+        method: PUT
+        body_format: json
+        body:
+          policy: "{{ logs_policy | combine({'description': logs_policy_description}) }}"
+        status_code: [200, 201]
+      vars:
+        logs_policy_version: >-
+          {{ '?if_seq_no=' ~ logs_installed_policy.json._seq_no ~ '&if_primary_term=' ~ logs_installed_policy.json._primary_term
+             if logs_installed_policy.status == 200 else '' }}
+      when: logs_installed_policy.status == 404 or logs_installed_policy.json.policy.description != logs_policy_description
+      changed_when: true
+      no_log: true
+
+    - name: Прочитать шаблон потока данных
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/_index_template/lab2-logs"
+        status_code: [200, 404]
+      register: logs_installed_template
+      no_log: true
+
+    - name: Сохранить шаблон потока данных
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/_index_template/lab2-logs"
+        method: PUT
+        body_format: json
+        body: "{{ logs_template | combine({'_meta': logs_template_meta}) }}"
+      when: >-
+        logs_installed_template.status == 404 or
+        logs_installed_template.json.index_templates[0].index_template.get('_meta', {}) != logs_template_meta
+      changed_when: true
+      no_log: true
+
+    - name: Проверить наличие потока logs
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/_data_stream/logs"
+        status_code: [200, 404]
+      register: logs_data_stream
+      no_log: true
+
+    - name: Создать поток logs
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/_data_stream/logs"
+        method: PUT
+      when: logs_data_stream.status == 404
+      changed_when: true
+      no_log: true
+
+    - name: Получить backing index потока logs
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/_data_stream/logs"
+      register: logs_current_data_stream
+      no_log: true
+
+    - name: Подтвердить, что ISM подхватил текущий индекс потока
+      ansible.builtin.uri:
+        url: "{{ logs_endpoint }}/_plugins/_ism/explain/{{ logs_write_index }}"
+      vars:
+        logs_write_index: "{{ logs_current_data_stream.json.data_streams[0].indices[-1].index_name }}"
+      register: logs_ism_attachment
+      until: logs_ism_attachment.json.get(logs_write_index, {}).get('policy_id') == 'lab2-logs'
+      retries: 15
+      delay: 5
+      no_log: true
+
+- name: Установить и запустить конвейер логов Nginx
+  ansible.builtin.import_tasks: pipeline.yml

@@ -1,0 +1,16 @@
+---
+all:
+  children:
+    opensearch_nodes:
+      hosts:
+        os-hot:
+          lab2_vm: "{{ lookup('ansible.builtin.env', 'LAB2_HOT_VM') | default('nosql-lab2-hot', true) }}"
+          lab2_node_temperature: hot
+        os-warm:
+          lab2_vm: "{{ lookup('ansible.builtin.env', 'LAB2_WARM_VM') | default('nosql-lab2-warm', true) }}"
+          lab2_node_temperature: warm
+      vars:
+        ansible_host: "lima-{{ lab2_vm }}"
+        lab2_lima_home: "{{ lookup('ansible.builtin.env', 'LIMA_HOME') | default(lookup('ansible.builtin.env', 'HOME') ~ '/.lima', true) }}"
+        ansible_ssh_common_args: "-F {{ (lab2_lima_home ~ '/' ~ lab2_vm ~ '/ssh.config') | quote }}"
+        lab2_interface: "{{ lookup('ansible.builtin.env', 'LAB2_INTERFACE') | default('eth0', true) }}"

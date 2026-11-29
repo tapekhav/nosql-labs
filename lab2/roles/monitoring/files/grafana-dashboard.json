@@ -1,0 +1,67 @@
+{
+  "uid": "opensearch-lab2",
+  "title": "OpenSearch Lab 2",
+  "schemaVersion": 39,
+  "editable": false,
+  "refresh": "10s",
+  "time": {"from": "now-15m", "to": "now"},
+  "panels": [
+    {
+      "id": 1,
+      "title": "Cluster health",
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "lab-prometheus"},
+      "gridPos": {"x": 0, "y": 0, "w": 8, "h": 4},
+      "targets": [{"refId": "A", "expr": "max(opensearch_cluster_status{job=\"opensearch\"})", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "none", "mappings": [{"type": "value", "options": {"0": {"text": "Green", "color": "green", "index": 0}, "1": {"text": "Yellow", "color": "yellow", "index": 1}, "2": {"text": "Red", "color": "red", "index": 2}}}]}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "none"}
+    },
+    {
+      "id": 2,
+      "title": "Cluster nodes",
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "lab-prometheus"},
+      "gridPos": {"x": 8, "y": 0, "w": 8, "h": 4},
+      "targets": [{"refId": "A", "expr": "min(opensearch_cluster_nodes_number{job=\"opensearch\"})", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "none"}
+    },
+    {
+      "id": 3,
+      "title": "Unassigned shards",
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "lab-prometheus"},
+      "gridPos": {"x": 16, "y": 0, "w": 8, "h": 4},
+      "targets": [{"refId": "A", "expr": "max(opensearch_cluster_shards_number{job=\"opensearch\",type=\"unassigned\"})", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "none"}
+    },
+    {
+      "id": 4,
+      "title": "JVM heap used by node",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "lab-prometheus"},
+      "gridPos": {"x": 0, "y": 4, "w": 8, "h": 8},
+      "targets": [{"refId": "A", "expr": "opensearch_jvm_mem_heap_used_percent{job=\"opensearch\"}", "instant": false, "range": true, "legendFormat": "{{node}}"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100}, "overrides": []}
+    },
+    {
+      "id": 5,
+      "title": "OS CPU used by node",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "lab-prometheus"},
+      "gridPos": {"x": 8, "y": 4, "w": 8, "h": 8},
+      "targets": [{"refId": "A", "expr": "opensearch_os_cpu_percent{job=\"opensearch\"}", "instant": false, "range": true, "legendFormat": "{{node}}"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100}, "overrides": []}
+    },
+    {
+      "id": 6,
+      "title": "Indexing operations by node",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "lab-prometheus"},
+      "gridPos": {"x": 16, "y": 4, "w": 8, "h": 8},
+      "targets": [{"refId": "A", "expr": "sum by (node) (rate(opensearch_indices_indexing_index_count{job=\"opensearch\"}[1m]))", "instant": false, "range": true, "legendFormat": "{{node}}"}],
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}
+    }
+  ]
+}

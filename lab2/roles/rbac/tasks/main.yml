@@ -1,0 +1,70 @@
+---
+- name: Настроить роли и пользователей OpenSearch
+  module_defaults:
+    ansible.builtin.uri:
+      ca_path: /etc/opensearch/certs/root-ca.pem
+      validate_certs: true
+      use_proxy: false
+      follow_redirects: none
+  vars:
+    rbac_endpoint: https://127.0.0.1:9200
+  block:
+    - name: Получить действующие роли
+      ansible.builtin.uri:
+        url: "{{ rbac_endpoint }}/_plugins/_security/api/roles/lab_{{ item.key }}"
+        client_cert: /etc/opensearch/certs/admin.pem
+        client_key: /etc/opensearch/certs/admin-key.pem
+        status_code: [200, 404]
+      loop: "{{ rbac_permissions | dict2items }}"
+      register: rbac_roles
+      no_log: true
+
+    - name: Сохранить изменившиеся роли
+      ansible.builtin.uri:
+        url: "{{ rbac_endpoint }}/_plugins/_security/api/roles/lab_{{ item.item.key }}"
+        client_cert: /etc/opensearch/certs/admin.pem
+        client_key: /etc/opensearch/certs/admin-key.pem
+        method: PUT
+        body_format: json
+        body: "{{ item.item.value }}"
+        status_code: [200, 201]
+      loop: "{{ rbac_roles.results }}"
+      vars:
+        rbac_current: "{{ (item.json | default({})).get('lab_' ~ item.item.key, {}) }}"
+      when: >-
+        rbac_current.get('cluster_permissions') != item.item.value.cluster_permissions or
+        rbac_current.get('index_permissions') | default([]) |
+        map('dict2items') | map('rejectattr', 'key', 'equalto', 'dls') |
+        map('rejectattr', 'key', 'equalto', 'fls') |
+        map('rejectattr', 'key', 'equalto', 'masked_fields') | map('list') | map('items2dict') | list !=
+        item.item.value.index_permissions or
+        rbac_current.get('tenant_permissions', []) | length > 0
+      changed_when: true
+      no_log: true
+
+    - name: Проверить пароль и роли каждого пользователя
+      ansible.builtin.uri:
+        url: "{{ rbac_endpoint }}/_plugins/_security/authinfo"
+        url_username: "lab_{{ item.key }}"
+        url_password: "{{ vault_lab2[item.key] }}"
+        force_basic_auth: true
+        status_code: [200, 401]
+      loop: "{{ rbac_users | dict2items }}"
+      register: rbac_accounts
+      no_log: true
+
+    - name: Сохранить пользователей с изменившимися паролями или ролями
+      ansible.builtin.uri:
+        url: "{{ rbac_endpoint }}/_plugins/_security/api/internalusers/lab_{{ item.item.key }}"
+        client_cert: /etc/opensearch/certs/admin.pem
+        client_key: /etc/opensearch/certs/admin-key.pem
+        method: PUT
+        body_format: json
+        body:
+          password: "{{ vault_lab2[item.item.key] }}"
+          opendistro_security_roles: "{{ item.item.value }}"
+        status_code: [200, 201]
+      loop: "{{ rbac_accounts.results }}"
+      when: item.status != 200 or (item.json.roles | sort) != (item.item.value | sort)
+      changed_when: true
+      no_log: true

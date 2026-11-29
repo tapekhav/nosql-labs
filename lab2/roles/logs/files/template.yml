@@ -1,0 +1,23 @@
+---
+index_patterns: [logs]
+priority: 100
+data_stream: {}
+template:
+  settings:
+    number_of_shards: 1
+    number_of_replicas: 0
+    index.routing.allocation.require.temp: hot
+  mappings:
+    properties:
+      '@timestamp':
+        type: date
+      method:
+        type: keyword
+      path:
+        type: keyword
+      status:
+        type: integer
+      bytes:
+        type: long
+      request_time:
+        type: double
