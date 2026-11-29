@@ -3,7 +3,7 @@ name: Lab 3 Ansible
 
 on:
   push:
-    branches: [codex/lab3-redis]
+    branches: [lab3-redis]
     paths:
       - 'lab3/**'
       - '.github/workflows/lab3-ansible-ci.yml'
