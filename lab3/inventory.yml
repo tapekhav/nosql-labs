@@ -1,0 +1,8 @@
+---
+all:
+  hosts:
+    redis:
+      lab3_vm: "{{ lookup('ansible.builtin.env', 'LAB3_VM') | default('nosql-lab3-redis', true) }}"
+      lab3_lima_home: "{{ lookup('ansible.builtin.env', 'LIMA_HOME') | default(lookup('ansible.builtin.env', 'HOME') ~ '/.lima', true) }}"
+      ansible_host: "lima-{{ lab3_vm }}"
+      ansible_ssh_common_args: "-F {{ (lab3_lima_home ~ '/' ~ lab3_vm ~ '/ssh.config') | quote }}"

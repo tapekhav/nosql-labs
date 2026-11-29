@@ -1,0 +1,103 @@
+---
+- name: Install Prometheus and Redis Exporter
+  ansible.builtin.apt:
+    name:
+      - prometheus
+      - prometheus-redis-exporter
+    update_cache: true
+    cache_valid_time: 3600
+    install_recommends: false
+    policy_rc_d: 101
+
+- name: Check installed packages before downloading Grafana
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Install Grafana OSS when the package is absent
+  when: "'grafana' not in ansible_facts.packages"
+  block:
+    - name: Download and verify the Grafana ARM64 package
+      ansible.builtin.get_url:
+        url: https://github.com/grafana/grafana/releases/download/v13.3.1/grafana_13.3.1_42849527790_linux_arm64.deb
+        dest: /var/cache/grafana_13.3.1_arm64.deb
+        checksum: sha256:6b27669256c622014cb413dd26bc53d2a669948427aacc3d22e675b354056ae7
+        mode: '0644'
+        timeout: 90
+
+    - name: Install the verified Grafana package
+      ansible.builtin.apt:
+        deb: /var/cache/grafana_13.3.1_arm64.deb
+        install_recommends: false
+        policy_rc_d: 101
+
+- name: Create systemd drop-in and Grafana provisioning directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /etc/systemd/system/prometheus.service.d
+    - /etc/systemd/system/prometheus-redis-exporter.service.d
+    - /etc/systemd/system/grafana-server.service.d
+    - /etc/grafana/provisioning/datasources
+    - /etc/grafana/provisioning/dashboards
+    - /var/lib/grafana/dashboards
+
+- name: Bind Prometheus to guest loopback
+  ansible.builtin.copy:
+    src: prometheus.service.conf
+    dest: /etc/systemd/system/prometheus.service.d/lab.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart Lab 3 Prometheus
+
+- name: Configure Prometheus scrape targets
+  ansible.builtin.copy:
+    src: prometheus.yml
+    dest: /etc/prometheus/prometheus.yml
+    owner: root
+    group: root
+    mode: '0644'
+    validate: /usr/bin/promtool check config %s
+  notify: Restart Lab 3 Prometheus
+
+- name: Grant Redis Exporter access to the Unix socket
+  ansible.builtin.copy:
+    src: prometheus-redis-exporter.service.conf
+    dest: /etc/systemd/system/prometheus-redis-exporter.service.d/lab.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart Lab 3 Redis Exporter
+
+- name: Configure Grafana and provision its dashboard
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - {src: grafana.service.conf, dest: /etc/systemd/system/grafana-server.service.d/lab.conf}
+    - {src: grafana-datasource.yml, dest: /etc/grafana/provisioning/datasources/lab.yml}
+    - {src: grafana-provider.yml, dest: /etc/grafana/provisioning/dashboards/lab.yml}
+    - {src: reading-sessions.json, dest: /var/lib/grafana/dashboards/reading-sessions.json}
+  loop_control:
+    label: "{{ item.dest }}"
+  notify: Restart Lab 3 Grafana
+
+- name: Apply service configuration changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start monitoring services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - prometheus-redis-exporter
+    - prometheus
+    - grafana-server

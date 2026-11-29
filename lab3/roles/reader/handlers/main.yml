@@ -1,0 +1,14 @@
+---
+- name: Перечитать systemd units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Перезапустить Redis
+  ansible.builtin.systemd_service:
+    name: redis-server.service
+    state: restarted
+
+- name: Перезапустить reader
+  ansible.builtin.systemd_service:
+    name: reader.service
+    state: restarted
