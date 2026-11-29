@@ -1,0 +1,17 @@
+<clickhouse>
+    <profiles>
+        <default>
+            <max_threads>2</max_threads>
+            <max_memory_usage>268435456</max_memory_usage>
+        </default>
+    </profiles>
+    <users>
+        <default>
+            <networks replace="replace">
+                <ip>127.0.0.1</ip>
+                <ip>::1</ip>
+            </networks>
+            <access_management>1</access_management>
+        </default>
+    </users>
+</clickhouse>

@@ -1,0 +1,6 @@
+---
+- name: Restart Grafana
+  ansible.builtin.systemd_service:
+    name: grafana-server
+    daemon_reload: true
+    state: restarted

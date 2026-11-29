@@ -1,0 +1,144 @@
+---
+- name: Install repository prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates, python3-debian, util-linux]
+    update_cache: true
+    cache_valid_time: 3600
+    install_recommends: false
+
+- name: Install the ClickHouse repository signing key
+  ansible.builtin.get_url:
+    url: https://packages.clickhouse.com/rpm/lts/repodata/repomd.xml.key
+    dest: /usr/share/keyrings/clickhouse.asc
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Configure the signed ClickHouse LTS repository
+  ansible.builtin.apt_repository:
+    repo: deb [arch=arm64 signed-by=/usr/share/keyrings/clickhouse.asc] https://packages.clickhouse.com/deb lts main
+    filename: clickhouse
+    state: present
+
+- name: Install the pinned ClickHouse LTS packages
+  ansible.builtin.apt:
+    name:
+      - clickhouse-common-static=26.8.50.9
+      - clickhouse-client=26.8.50.9
+      - clickhouse-server=26.8.50.9
+    install_recommends: false
+    policy_rc_d: 101
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+- name: Configure loopback access and the memory budget
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - {src: lab.xml, dest: /etc/clickhouse-server/config.d/lab.xml}
+    - {src: users.xml, dest: /etc/clickhouse-server/users.d/lab.xml}
+  notify: Restart ClickHouse
+
+- name: Apply ClickHouse configuration
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start ClickHouse
+  ansible.builtin.systemd_service:
+    name: clickhouse-server
+    enabled: true
+    state: started
+
+- name: Wait for ClickHouse to accept queries
+  ansible.builtin.command:
+    argv: [clickhouse-client, --query, SELECT 1]
+  register: clickhouse_ready
+  changed_when: false
+  retries: 15
+  delay: 2
+  until: clickhouse_ready.rc == 0
+
+- name: Create the SQL directory
+  ansible.builtin.file:
+    path: /opt/lab4/sql
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Copy the SQL scripts
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/sql/"
+    dest: /opt/lab4/sql/
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Save the first dataset day once
+  ansible.builtin.copy:
+    # Последние 14 завершённых суток UTC; повторы сохраняют исходный диапазон.
+    content: "{{ '%Y-%m-%d' | strftime((now(utc=true).timestamp() | int) - 14 * 86400, utc=true) }}\n"
+    dest: /opt/lab4/first-day
+    force: false
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Read the saved dataset day
+  ansible.builtin.slurp:
+    src: /opt/lab4/first-day
+  register: clickhouse_first_day
+
+- name: Create the workshop schema
+  ansible.builtin.command:
+    argv: [clickhouse-client, --multiquery, --queries-file, /opt/lab4/sql/schema.sql]
+  changed_when: false
+
+- name: Provision the local Grafana reader
+  ansible.builtin.command:
+    argv:
+      - clickhouse-client
+      - --multiquery
+      - --query
+      - >-
+        CREATE USER IF NOT EXISTS workshop_grafana IDENTIFIED WITH no_password HOST LOCAL SETTINGS readonly = 2;
+        GRANT SELECT ON workshop.tool_requests TO workshop_grafana;
+  changed_when: false
+
+- name: Count rows before loading
+  ansible.builtin.command:
+    argv: [clickhouse-client, --query, SELECT count() FROM workshop.tool_requests]
+  register: clickhouse_rows_before
+  changed_when: false
+
+- name: Load the missing dataset days under an exclusive lock
+  ansible.builtin.command:
+    argv:
+      - flock
+      - --exclusive
+      - /var/lib/clickhouse/lab4-load.lock
+      - clickhouse-client
+      - --multiquery
+      - "--param_first_day={{ workshop_first_day }}"
+      - --queries-file
+      - /opt/lab4/sql/load.sql
+  changed_when: false
+
+- name: Count rows after loading
+  ansible.builtin.command:
+    argv: [clickhouse-client, --query, SELECT count() FROM workshop.tool_requests]
+  register: clickhouse_rows_after
+  changed_when: clickhouse_rows_after.stdout != clickhouse_rows_before.stdout
+
+- name: Verify the dataset
+  ansible.builtin.command:
+    argv:
+      - clickhouse-client
+      - --multiquery
+      - "--param_first_day={{ workshop_first_day }}"
+      - --queries-file
+      - /opt/lab4/sql/check.sql
+  changed_when: false

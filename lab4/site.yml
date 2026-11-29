@@ -1,0 +1,16 @@
+---
+- name: Развернуть ClickHouse и Grafana
+  hosts: all
+  become: true
+  vars:
+    workshop_first_day: "{{ clickhouse_first_day.content | b64decode | trim }}"
+  pre_tasks:
+    - name: Validate the target platform
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.architecture == 'aarch64'
+        fail_msg: The playbook requires Ubuntu ARM64.
+  roles:
+    - role: clickhouse
+    - role: grafana
