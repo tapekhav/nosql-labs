@@ -1,0 +1,117 @@
+---
+- name: Включить HTTPS для репозитория Ubuntu Ports
+  ansible.builtin.replace:
+    path: /etc/apt/sources.list.d/ubuntu.sources
+    regexp: '^(URIs:[ \t]+)http://ports\.ubuntu\.com/ubuntu-ports(?=/|[ \t]*$)'
+    replace: '\1https://ports.ubuntu.com/ubuntu-ports'
+  register: reader_apt_mirror
+
+- name: Включить компонент universe
+  ansible.builtin.replace:
+    path: /etc/apt/sources.list.d/ubuntu.sources
+    regexp: '^(Components:[ \t]+)(?![^\n]*\buniverse\b)([^\n]+)$'
+    replace: '\1\2 universe'
+  register: reader_apt_universe
+
+- name: Проверить наличие Redis в индексе apt
+  ansible.builtin.command: apt-cache show --no-all-versions redis-server
+  register: reader_apt_index
+  changed_when: false
+  failed_when: reader_apt_index.rc not in [0, 100]
+  check_mode: false
+
+- name: Установить Redis и зависимости reader
+  ansible.builtin.apt:
+    name:
+      - gunicorn
+      - python3-flask
+      - python3-prometheus-client
+      - python3-redis
+      - redis-server
+    update_cache: true
+    cache_valid_time: "{{ 0 if reader_apt_mirror.changed or reader_apt_universe.changed or reader_apt_index.rc != 0 else 3600 }}"
+    update_cache_retries: 3
+    update_cache_retry_max_delay: 4
+    policy_rc_d: 101
+
+- name: Создать пользователя reader и выдать доступ к сокету Redis
+  ansible.builtin.user:
+    name: lab3-reader
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    groups: [redis]
+    append: true
+  notify: Перезапустить reader
+
+- name: Установить настройки сокета Redis
+  ansible.builtin.copy:
+    src: redis-lab3.conf
+    dest: /etc/redis/lab3.conf
+    owner: root
+    group: redis
+    mode: "0640"
+  notify: Перезапустить Redis
+
+- name: Подключить настройки сокета в конфигурации Redis
+  ansible.builtin.lineinfile:
+    path: /etc/redis/redis.conf
+    line: include /etc/redis/lab3.conf
+  notify: Перезапустить Redis
+
+- name: Создать каталог приложения
+  ansible.builtin.file:
+    path: /opt/lab3/reader
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Установить приложение reader
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/app/reader.py"
+    dest: /opt/lab3/reader/reader.py
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Перезапустить reader
+
+- name: Установить systemd unit reader
+  ansible.builtin.copy:
+    src: reader.service
+    dest: /etc/systemd/system/reader.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Перечитать systemd units
+    - Перезапустить reader
+
+- name: Применить конфигурацию Redis и reader
+  ansible.builtin.meta: flush_handlers
+
+- name: Включить автозапуск и поднять сервисы
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - redis-server.service
+    - reader.service
+
+- name: Проверить доступ reader к сокету Redis
+  ansible.builtin.command: runuser -u lab3-reader -- redis-cli -s /run/redis/redis-server.sock PING
+  register: reader_redis_ping
+  changed_when: false
+  failed_when: reader_redis_ping.rc != 0 or reader_redis_ping.stdout != 'PONG'
+  when: not ansible_check_mode
+
+- name: Дождаться готовности HTTP-сервиса
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8080/metrics
+    timeout: 2
+  register: reader_http_status
+  until: reader_http_status.status == 200
+  retries: 5
+  delay: 1
+  when: not ansible_check_mode

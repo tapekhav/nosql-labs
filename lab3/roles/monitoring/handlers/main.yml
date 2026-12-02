@@ -1,0 +1,18 @@
+---
+- name: Restart Lab 3 Redis Exporter
+  ansible.builtin.systemd_service:
+    name: prometheus-redis-exporter
+    daemon_reload: true
+    state: restarted
+
+- name: Restart Lab 3 Prometheus
+  ansible.builtin.systemd_service:
+    name: prometheus
+    daemon_reload: true
+    state: restarted
+
+- name: Restart Lab 3 Grafana
+  ansible.builtin.systemd_service:
+    name: grafana-server
+    daemon_reload: true
+    state: restarted

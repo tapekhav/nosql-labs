@@ -1,0 +1,9 @@
+---
+- name: Развернуть Redis, reader и мониторинг
+  hosts: all
+  become: true
+  roles:
+    - role: reader
+      tags: [reader]
+    - role: monitoring
+      tags: [monitoring]

@@ -1,0 +1,19 @@
+[Unit]
+Description=Lab 3 reader HTTP service
+Wants=redis-server.service
+After=redis-server.service
+
+[Service]
+Type=exec
+User=lab3-reader
+WorkingDirectory=/opt/lab3/reader
+ExecStart=/usr/bin/gunicorn --bind 127.0.0.1:8080 --workers 1 --worker-class gthread --threads 8 reader:app
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,37 @@
+---
+name: Lab 3 Ansible
+
+on:
+  push:
+    branches: [lab3-redis]
+    paths:
+      - 'lab3/**'
+      - '.github/workflows/lab3-ansible-ci.yml'
+  pull_request:
+    paths:
+      - 'lab3/**'
+      - '.github/workflows/lab3-ansible-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ansible:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: lab3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Ansible and ansible-lint
+        run: python -m pip install 'ansible-core~=2.20.0' 'ansible-lint~=26.1'
+      - name: Lint lab playbook and roles
+        run: ansible-lint --project-dir . -v .
+      - name: Start Redis and reader
+        run: ansible-playbook -i localhost, -c local site.yml --tags reader
+      - name: Check reader sessions over HTTP
+        run: python check.py --url http://127.0.0.1:8080 --skip-expiry
