@@ -1,0 +1,135 @@
+---
+- name: Проверить пароль технического пользователя Dashboards
+  ansible.builtin.assert:
+    that:
+      - vault_lab2.dashboards is string
+      - vault_lab2.dashboards | length >= 12
+    fail_msg: "Задайте пароль vault_lab2.dashboards длиной от 12 символов."
+  no_log: true
+
+- name: Определить состояние Security API
+  ansible.builtin.uri:
+    url: https://127.0.0.1:9200/_plugins/_security/authinfo
+    ca_path: "{{ opensearch_certs_dir }}/root-ca.pem"
+    client_cert: "{{ opensearch_certs_dir }}/admin.pem"
+    client_key: "{{ opensearch_certs_dir }}/admin-key.pem"
+    use_proxy: false
+    return_content: true
+    status_code: [200, 500, 503]
+  register: opensearch_security_api
+  until: >-
+    opensearch_security_api.status | default(0) == 200 or
+    (opensearch_security_api.status | default(0) in [500, 503] and
+     'OpenSearch Security not initialized' in (opensearch_security_api.content | default('')))
+  retries: 45
+  delay: 3
+
+- name: Инициализировать Security без демонстрационных пользователей
+  when: opensearch_security_api.status in [500, 503]
+  block:
+    - name: Проверить, что Security ещё не был настроен
+      ansible.builtin.stat:
+        path: "{{ opensearch_pki_dir }}/security-initialized"
+      register: opensearch_security_initialized
+
+    - name: Защитить существующую конфигурацию Security
+      ansible.builtin.assert:
+        that:
+          - not opensearch_security_initialized.stat.exists
+        fail_msg: "Security недоступен. Первичная загрузка конфигурации уже выполнялась."
+
+    - name: Удалить демонстрационные учётные записи из начальной конфигурации
+      ansible.builtin.copy:
+        content: |
+          _meta:
+            type: internalusers
+            config_version: 2
+        dest: /etc/opensearch/opensearch-security/internal_users.yml
+        owner: root
+        group: opensearch
+        mode: "0640"
+
+    - name: Загрузить начальную конфигурацию Security
+      ansible.builtin.command:
+        argv:
+          - /usr/share/opensearch/plugins/opensearch-security/tools/securityadmin.sh
+          - -h
+          - 127.0.0.1
+          - -p
+          - "9200"
+          - -cn
+          - lab2-hot-warm
+          - -cacert
+          - "{{ opensearch_certs_dir }}/root-ca.pem"
+          - -cert
+          - "{{ opensearch_certs_dir }}/admin.pem"
+          - -key
+          - "{{ opensearch_certs_dir }}/admin-key.pem"
+          - -cd
+          - /etc/opensearch/opensearch-security
+      environment:
+        OPENSEARCH_JAVA_HOME: /usr/share/opensearch/jdk
+      changed_when: true
+      register: opensearch_security_bootstrap
+      until: opensearch_security_bootstrap.rc == 0
+      retries: 5
+      delay: 5
+
+    - name: Отметить инициализацию Security
+      ansible.builtin.copy:
+        dest: "{{ opensearch_pki_dir }}/security-initialized"
+        content: "initialized\n"
+        mode: "0600"
+
+- name: Дождаться двух узлов и доступных первичных шардов
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:9200/_cluster/health?wait_for_nodes=2&wait_for_status=yellow&timeout=5s"
+    ca_path: "{{ opensearch_certs_dir }}/root-ca.pem"
+    client_cert: "{{ opensearch_certs_dir }}/admin.pem"
+    client_key: "{{ opensearch_certs_dir }}/admin-key.pem"
+    use_proxy: false
+  register: opensearch_health
+  until: >-
+    opensearch_health.status | default(0) == 200 and
+    not opensearch_health.json.timed_out and
+    opensearch_health.json.number_of_data_nodes == 2
+  retries: 24
+  delay: 3
+
+- name: Прочитать распределение Hot–Warm
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:9200/_nodes?filter_path=nodes.*.name,nodes.*.attributes.temp"
+    ca_path: "{{ opensearch_certs_dir }}/root-ca.pem"
+    client_cert: "{{ opensearch_certs_dir }}/admin.pem"
+    client_key: "{{ opensearch_certs_dir }}/admin-key.pem"
+    use_proxy: false
+  register: opensearch_nodes
+
+- name: Проверить Hot и Warm по атрибуту temp
+  ansible.builtin.assert:
+    that:
+      - >-
+        opensearch_nodes.json.nodes.values()
+        | selectattr('name', 'equalto', item)
+        | selectattr('attributes.temp', 'equalto', hostvars[item].lab2_node_temperature)
+        | list | length == 1
+  loop: "{{ groups['opensearch_nodes'] }}"
+
+- name: Отметить сформированный кластер на обоих узлах
+  ansible.builtin.copy:
+    dest: /var/lib/opensearch/.lab2-cluster-formed
+    content: "formed\n"
+    mode: "0600"
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['opensearch_nodes'] }}"
+
+- name: Удалить одноразовую настройку начального кворума
+  ansible.builtin.lineinfile:
+    path: /etc/opensearch/opensearch.yml
+    regexp: '^cluster.initial_cluster_manager_nodes:'
+    state: absent
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['opensearch_nodes'] }}"
+
+- name: Настроить HTTPS Dashboards
+  ansible.builtin.import_tasks: dashboards.yml

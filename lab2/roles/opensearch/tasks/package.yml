@@ -1,0 +1,25 @@
+---
+- name: Получить подписанный пакет {{ opensearch_package }}
+  ansible.builtin.get_url:
+    url: "{{ opensearch_package_url }}{{ item }}"
+    use_proxy: false
+    dest: "/var/cache/{{ opensearch_package_file }}{{ item }}"
+    mode: "0644"
+  loop: ["", ".sig"]
+
+- name: Проверить подпись пакета {{ opensearch_package }}
+  ansible.builtin.command:
+    argv:
+      - gpgv
+      - --keyring
+      - /usr/share/keyrings/lab2-opensearch.gpg
+      - "/var/cache/{{ opensearch_package_file }}.sig"
+      - "/var/cache/{{ opensearch_package_file }}"
+  changed_when: false
+
+- name: Установить пакет {{ opensearch_package }}
+  ansible.builtin.apt:
+    deb: "/var/cache/{{ opensearch_package_file }}"
+    policy_rc_d: 101
+  environment:
+    DISABLE_INSTALL_DEMO_CONFIG: "true"

@@ -1,0 +1,57 @@
+---
+- name: Wait for both OpenSearch targets to be up
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9090/api/v1/targets?state=active
+    use_proxy: false
+  register: monitoring_prometheus_targets
+  vars:
+    monitoring_opensearch_targets: >-
+      {{ monitoring_prometheus_targets.json.data.activeTargets | default([]) | selectattr('labels.job', 'equalto', 'opensearch') }}
+  until:
+    - monitoring_opensearch_targets | map(attribute='labels.node') | sort == groups.opensearch_nodes | sort
+    - monitoring_opensearch_targets | map(attribute='health') | list == ['up', 'up']
+  retries: 20
+  delay: 3
+
+- name: Wait for OpenSearch metrics to report a two-node cluster
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:9090/api/v1/query?query={{ 'opensearch_cluster_nodes_number == 2' | urlencode }}"
+    use_proxy: false
+  register: monitoring_prometheus_nodes
+  until: monitoring_prometheus_nodes.json.data.result | default([]) | length == 2
+  retries: 20
+  delay: 3
+
+- name: Wait for the provisioned Grafana dashboard
+  ansible.builtin.uri:
+    url: http://127.0.0.1:3000/api/dashboards/uid/opensearch-lab2
+    use_proxy: false
+  register: monitoring_grafana_dashboard
+  vars:
+    monitoring_expected_panels: "{{ (lookup('ansible.builtin.file', role_path ~ '/files/grafana-dashboard.json') | from_json).panels }}"
+    monitoring_provisioned_panels: "{{ monitoring_grafana_dashboard.json.dashboard.panels | default([]) }}"
+  until:
+    - monitoring_grafana_dashboard.json.meta.provisioned | default(false)
+    - monitoring_grafana_dashboard.json.dashboard.uid | default('') == 'opensearch-lab2'
+    - monitoring_provisioned_panels | map(attribute='title') | list == monitoring_expected_panels | map(attribute='title') | list
+    - monitoring_provisioned_panels | map(attribute='targets.0.expr') | list == monitoring_expected_panels | map(attribute='targets.0.expr') | list
+  retries: 20
+  delay: 3
+
+- name: Verify that every Grafana query returns metric values
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:9090/api/v1/query?query={{ item.targets[0].expr | urlencode }}"
+    use_proxy: false
+  register: monitoring_panel_query
+  vars:
+    monitoring_panel_results: "{{ monitoring_panel_query.json.data.result | default([]) }}"
+  until:
+    - monitoring_panel_query.json.status | default('') == 'success'
+    - monitoring_panel_results | length == (1 if item.type == 'stat' else groups.opensearch_nodes | length)
+    - monitoring_panel_results | map(attribute='value.1') | intersect(['NaN', '+Inf', '-Inf']) | length == 0
+    - item.type == 'stat' or monitoring_panel_results | map(attribute='metric.node') | sort == groups.opensearch_nodes | sort
+  loop: "{{ monitoring_grafana_dashboard.json.dashboard.panels }}"
+  loop_control:
+    label: "{{ item.title }}"
+  retries: 20
+  delay: 3

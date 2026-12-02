@@ -1,0 +1,33 @@
+cluster.name: lab2-hot-warm
+node.name: {{ inventory_hostname }}
+node.roles: [cluster_manager, data]
+node.attr.temp: {{ lab2_node_temperature }}
+path.data: /var/lib/opensearch
+path.logs: /var/log/opensearch
+network.host: [127.0.0.1, "{{ lab2_node_ip }}"]
+network.publish_host: "{{ lab2_node_ip }}"
+http.port: 9200
+transport.port: 9300
+discovery.seed_hosts:
+{% for host in groups['opensearch_nodes'] %}
+  - "{{ hostvars[host].lab2_node_ip }}:9300"
+{% endfor %}
+{% if not opensearch_cluster_state.stat.exists %}
+cluster.initial_cluster_manager_nodes: {{ groups['opensearch_nodes'] | to_json }}
+{% endif %}
+
+plugins.security.ssl.transport.pemcert_filepath: certs/node.pem
+plugins.security.ssl.transport.pemkey_filepath: certs/node-key.pem
+plugins.security.ssl.transport.pemtrustedcas_filepath: certs/root-ca.pem
+plugins.security.ssl.transport.enforce_hostname_verification: true
+plugins.security.ssl.transport.resolve_hostname: false
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: certs/node.pem
+plugins.security.ssl.http.pemkey_filepath: certs/node-key.pem
+plugins.security.ssl.http.pemtrustedcas_filepath: certs/root-ca.pem
+plugins.security.ssl.http.clientauth_mode: OPTIONAL
+plugins.security.authcz.admin_dn: ["CN=admin"]
+plugins.security.nodes_dn: ["CN=os-hot", "CN=os-warm"]
+
+prometheus.nodes.filter: '_local'
+prometheus.indices: false

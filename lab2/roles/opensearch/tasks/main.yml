@@ -1,0 +1,129 @@
+---
+- name: Проверить ОС, архитектуру и адрес узла
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version == '24.04'
+      - ansible_facts.architecture == 'aarch64'
+      - ansible_facts.get(lab2_interface, {}).get('ipv4', {}).get('address', '') | length > 0
+    fail_msg: "Нужна Ubuntu 24.04 ARM64 с IPv4 на {{ lab2_interface }} (LAB2_INTERFACE)."
+
+- name: Сохранить IP узла
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    lab2_node_ip: "{{ ansible_facts[lab2_interface].ipv4.address }}"
+
+- name: Проверить два разных адреса узлов
+  ansible.builtin.assert:
+    that:
+      - hostvars['os-hot'].lab2_node_ip != hostvars['os-warm'].lab2_node_ip
+  run_once: true
+
+- name: Установить инструменты проверки подписи и сертификатов
+  ansible.builtin.apt:
+    name: [gnupg, openssl]
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Загрузить ключ подписи OpenSearch
+  ansible.builtin.get_url:
+    url: https://artifacts.opensearch.org/publickeys/opensearch-release.pgp
+    use_proxy: false
+    dest: /usr/share/keyrings/lab2-opensearch.asc
+    mode: "0644"
+  register: opensearch_signing_key
+
+- name: Подготовить keyring для проверки пакетов
+  ansible.builtin.command:
+    argv:
+      - gpg
+      - --batch
+      - --yes
+      - --dearmor
+      - --output
+      - /usr/share/keyrings/lab2-opensearch.gpg
+      - /usr/share/keyrings/lab2-opensearch.asc
+    creates: "{{ omit if opensearch_signing_key.changed else '/usr/share/keyrings/lab2-opensearch.gpg' }}"
+
+- name: Установить OpenSearch
+  ansible.builtin.import_tasks: package.yml
+  vars:
+    opensearch_package: opensearch
+
+- name: Получить Prometheus exporter
+  ansible.builtin.get_url:
+    url: >-
+      {{ 'https://github.com/opensearch-project/opensearch-prometheus-exporter/releases/download/'
+         ~ opensearch_exporter_version ~ '/prometheus-exporter-' ~ opensearch_exporter_version ~ '.zip' }}
+    dest: "/var/cache/prometheus-exporter-{{ opensearch_exporter_version }}.zip"
+    mode: "0644"
+
+- name: Установить Prometheus exporter
+  ansible.builtin.command:
+    argv:
+      - /usr/share/opensearch/bin/opensearch-plugin
+      - install
+      - --batch
+      - "file:///var/cache/prometheus-exporter-{{ opensearch_exporter_version }}.zip"
+    creates: /usr/share/opensearch/plugins/prometheus-exporter/plugin-descriptor.properties
+  notify: Перезапустить OpenSearch
+
+- name: Подготовить сертификаты
+  ansible.builtin.import_tasks: certificates.yml
+
+- name: Задать системный лимит mmap
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/90-lab2-opensearch.conf
+    content: "vm.max_map_count=262144\n"
+    mode: "0644"
+
+- name: Прочитать системный лимит mmap
+  ansible.builtin.command: sysctl -n vm.max_map_count
+  register: opensearch_mmap
+  changed_when: false
+
+- name: Применить системный лимит mmap
+  ansible.builtin.command: sysctl -w vm.max_map_count=262144
+  when: opensearch_mmap.stdout | int < 262144
+  changed_when: true
+
+- name: Настроить heap OpenSearch
+  ansible.builtin.lineinfile:
+    path: /etc/opensearch/jvm.options
+    regexp: "^-Xm{{ item }}[0-9]"
+    line: "-Xm{{ item }}512m"
+  loop: [s, x]
+  notify: Перезапустить OpenSearch
+
+- name: Проверить наличие сохранённого состояния кластера
+  ansible.builtin.stat:
+    path: /var/lib/opensearch/.lab2-cluster-formed
+  register: opensearch_cluster_state
+
+- name: Настроить Hot–Warm OpenSearch
+  ansible.builtin.template:
+    src: opensearch.yml.j2
+    dest: /etc/opensearch/opensearch.yml
+    owner: root
+    group: opensearch
+    mode: "0640"
+  notify: Перезапустить OpenSearch
+
+- name: Применить изменения OpenSearch
+  ansible.builtin.meta: flush_handlers
+
+- name: Включить OpenSearch
+  ansible.builtin.systemd_service:
+    name: opensearch
+    state: started
+    enabled: true
+
+- name: Дождаться локального HTTPS на обоих узлах
+  ansible.builtin.uri:
+    url: https://127.0.0.1:9200/
+    ca_path: "{{ opensearch_certs_dir }}/root-ca.pem"
+    use_proxy: false
+    status_code: [401, 503]
+  register: opensearch_local_https
+  until: opensearch_local_https.status | default(0) in [401, 503]
+  retries: 45
+  delay: 3

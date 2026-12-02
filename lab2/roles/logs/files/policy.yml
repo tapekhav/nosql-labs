@@ -1,0 +1,29 @@
+---
+policy:
+  default_state: hot
+  ism_template:
+    index_patterns: [logs, '.ds-logs-*']
+    priority: 100
+  states:
+    - name: hot
+      actions:
+        - rollover:
+            min_size: 1mb
+            min_index_age: 1m
+            prevent_empty_rollover: true
+      transitions:
+        - state_name: warm
+    - name: warm
+      actions:
+        - allocation:
+            require:
+              temp: warm
+            wait_for: true
+      transitions:
+        - state_name: delete
+          conditions:
+            min_index_age: 10m
+    - name: delete
+      actions:
+        - delete: {}
+      transitions: []

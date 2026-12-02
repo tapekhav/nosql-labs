@@ -1,0 +1,85 @@
+---
+- name: Проверить пароль технической учётной записи Dashboards
+  ansible.builtin.uri:
+    url: https://127.0.0.1:9200/_plugins/_security/authinfo
+    url_username: kibanaserver
+    url_password: "{{ vault_lab2.dashboards }}"
+    force_basic_auth: true
+    ca_path: "{{ opensearch_certs_dir }}/root-ca.pem"
+    use_proxy: false
+    status_code: [200, 401]
+  register: opensearch_dashboard_account
+  no_log: true
+
+- name: Настроить техническую учётную запись Dashboards
+  ansible.builtin.uri:
+    url: https://127.0.0.1:9200/_plugins/_security/api/internalusers/kibanaserver
+    method: PUT
+    ca_path: "{{ opensearch_certs_dir }}/root-ca.pem"
+    client_cert: "{{ opensearch_certs_dir }}/admin.pem"
+    client_key: "{{ opensearch_certs_dir }}/admin-key.pem"
+    use_proxy: false
+    body_format: json
+    body:
+      password: "{{ vault_lab2.dashboards }}"
+      opendistro_security_roles: [kibana_server]
+    status_code: [200, 201]
+  when: >-
+    opensearch_dashboard_account.status == 401 or
+    'kibana_server' not in opensearch_dashboard_account.json.roles
+  changed_when: true
+  no_log: true
+
+- name: Установить OpenSearch Dashboards
+  ansible.builtin.import_tasks: package.yml
+  vars:
+    opensearch_package: opensearch-dashboards
+
+- name: Создать каталог TLS Dashboards
+  ansible.builtin.file:
+    path: "{{ opensearch_dashboard_certs_dir }}"
+    state: directory
+    owner: root
+    group: opensearch-dashboards
+    mode: "0750"
+
+- name: Установить CA и сертификат Dashboards
+  ansible.builtin.copy:
+    src: "{{ opensearch_pki_dir }}/{{ item }}"
+    dest: "{{ opensearch_dashboard_certs_dir }}/{{ item }}"
+    remote_src: true
+    owner: root
+    group: opensearch-dashboards
+    mode: "0640"
+  loop: [root-ca.pem, dashboards.pem, dashboards-key.pem]
+  notify: Перезапустить OpenSearch Dashboards
+
+- name: Настроить Dashboards
+  ansible.builtin.template:
+    src: opensearch_dashboards.yml.j2
+    dest: /etc/opensearch-dashboards/opensearch_dashboards.yml
+    owner: root
+    group: opensearch-dashboards
+    mode: "0640"
+  notify: Перезапустить OpenSearch Dashboards
+  no_log: true
+
+- name: Применить изменения Dashboards
+  ansible.builtin.meta: flush_handlers
+
+- name: Включить OpenSearch Dashboards
+  ansible.builtin.systemd_service:
+    name: opensearch-dashboards
+    state: started
+    enabled: true
+
+- name: Дождаться HTTPS OpenSearch Dashboards
+  ansible.builtin.uri:
+    url: https://127.0.0.1:5601/api/status
+    ca_path: "{{ opensearch_dashboard_certs_dir }}/root-ca.pem"
+    use_proxy: false
+    follow_redirects: none
+  register: opensearch_dashboard_status
+  until: opensearch_dashboard_status.status | default(0) == 200
+  retries: 45
+  delay: 3

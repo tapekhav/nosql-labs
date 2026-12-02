@@ -1,0 +1,118 @@
+---
+- name: Установить Nginx и инструменты проверки ключа APT
+  ansible.builtin.apt:
+    name: [nginx, gpg]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Скачать ключ репозитория Fluent Bit
+  ansible.builtin.get_url:
+    url: https://packages.fluentbit.io/fluentbit.key
+    dest: /usr/share/keyrings/fluent-bit.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Создать каталог состояния Fluent Bit
+  ansible.builtin.file:
+    path: /var/lib/fluent-bit
+    state: directory
+    mode: "0700"
+    owner: root
+    group: root
+
+- name: Получить отпечаток ключа Fluent Bit
+  ansible.builtin.command:
+    argv:
+      - gpg
+      - --no-options
+      - --batch
+      - --homedir
+      - /var/lib/fluent-bit
+      - --no-keyring
+      - --trust-model
+      - always
+      - --show-keys
+      - --with-colons
+      - /usr/share/keyrings/fluent-bit.asc
+  register: logs_repo_key
+  changed_when: false
+
+- name: Проверить отпечаток перед подключением репозитория
+  ansible.builtin.assert:
+    that:
+      - logs_repo_key.stdout_lines | select('match', '^pub:') | length == 1
+      - logs_repo_key.stdout is search('(?m)^fpr:::::::::C3C0A28534B9293EAF51FABD9F9DDC083888C1CD:$')
+
+- name: Подключить репозиторий Fluent Bit для Ubuntu Noble
+  ansible.builtin.apt_repository:
+    repo: "deb [arch=arm64 signed-by=/usr/share/keyrings/fluent-bit.asc] https://packages.fluentbit.io/ubuntu/noble/ noble main"
+    filename: fluent-bit
+    state: present
+
+- name: Установить Fluent Bit
+  ansible.builtin.apt:
+    name: fluent-bit
+    state: present
+    policy_rc_d: 101
+
+- name: Создать каталог переопределений службы Fluent Bit
+  ansible.builtin.file:
+    path: /etc/systemd/system/fluent-bit.service.d
+    state: directory
+    mode: "0755"
+    owner: root
+    group: root
+
+- name: Передать Fluent Bit пароль через закрытый файл EnvironmentFile
+  ansible.builtin.template:
+    src: fluent-bit.env.j2
+    dest: /etc/fluent-bit/lab2.env
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Перезапустить Fluent Bit
+  no_log: true
+
+- name: Подключить EnvironmentFile к службе Fluent Bit
+  ansible.builtin.copy:
+    src: fluent-bit.service.conf
+    dest: /etc/systemd/system/fluent-bit.service.d/lab2.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Перезапустить Fluent Bit
+
+- name: Настроить Fluent Bit
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/fluent-bit/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [fluent-bit.conf, lab2-parsers.conf]
+  notify: Перезапустить Fluent Bit
+
+- name: Включить JSON-логирование Nginx
+  ansible.builtin.copy:
+    src: nginx.conf
+    dest: /etc/nginx/conf.d/lab2.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Перечитать конфигурацию Nginx
+
+- name: Проверить конфигурацию Nginx
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Применить настройки Nginx и Fluent Bit
+  ansible.builtin.meta: flush_handlers
+
+- name: Включить службы Nginx и Fluent Bit
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [nginx, fluent-bit]

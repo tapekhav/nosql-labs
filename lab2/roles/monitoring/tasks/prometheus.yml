@@ -1,0 +1,63 @@
+---
+- name: Gather network facts needed by Prometheus targets
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', network]
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  loop: "{{ groups.opensearch_nodes }}"
+  when: hostvars[item].ansible_facts.get(hostvars[item].lab2_interface, {}).get('ipv4', {}).get('address', '') == ''
+
+- name: Install Prometheus
+  ansible.builtin.apt:
+    name: prometheus
+    update_cache: true
+    cache_valid_time: 3600
+    install_recommends: false
+    policy_rc_d: 101
+
+- name: Create the Prometheus unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Bind Prometheus to guest loopback
+  ansible.builtin.copy:
+    src: prometheus.service.conf
+    dest: /etc/systemd/system/prometheus.service.d/lab.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart Lab 2 Prometheus
+
+- name: Install the OpenSearch CA for Prometheus
+  ansible.builtin.copy:
+    src: /etc/opensearch/certs/root-ca.pem
+    dest: /etc/prometheus/opensearch-ca.pem
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart Lab 2 Prometheus
+
+- name: Store the Prometheus scrape credential
+  ansible.builtin.copy:
+    content: "{{ vault_lab2.monitor }}"
+    dest: /etc/prometheus/opensearch-password
+    owner: root
+    group: prometheus
+    mode: '0640'
+  no_log: true
+  notify: Restart Lab 2 Prometheus
+
+- name: Configure Prometheus to scrape both OpenSearch nodes
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: /etc/prometheus/prometheus.yml
+    owner: root
+    group: root
+    mode: '0644'
+    validate: /usr/bin/promtool check config %s
+  notify: Restart Lab 2 Prometheus
