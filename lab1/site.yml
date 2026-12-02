@@ -1,0 +1,60 @@
+---
+- name: Развернуть лабораторную MongoDB
+  hosts: mongodb_lab
+  become: true
+  vars_files:
+    - "{{ lookup('ansible.builtin.env', 'LAB1_VAULT') | default('vault.yml', true) }}"
+
+  pre_tasks:
+    - name: Проверить платформу и пароли до изменений
+      ansible.builtin.import_role:
+        name: mongodb
+        tasks_from: preflight
+      tags: [always]
+
+  roles:
+    - role: mongodb
+      tags: [setup, mongodb]
+    - role: rbac
+      tags: [setup]
+    - role: backup
+      tags: [setup]
+    - role: monitoring
+      tags: [setup, monitoring]
+
+  tasks:
+    - name: Проверить статус и доступ к MongoDB
+      ansible.builtin.import_role:
+        name: mongodb
+        tasks_from: checks
+      tags: [checks, health]
+
+    - name: Проверить сбор метрик и Grafana
+      ansible.builtin.import_role:
+        name: monitoring
+        tasks_from: checks
+      tags: [checks]
+
+    - name: Показать остановку, запуск и перезапуск MongoDB
+      ansible.builtin.import_role:
+        name: mongodb
+        tasks_from: lifecycle
+      tags: [never, lifecycle]
+
+    - name: Показать назначение, изменение и отзыв ролей
+      ansible.builtin.import_role:
+        name: rbac
+        tasks_from: demo
+      tags: [never, rbac]
+
+    - name: Создать три независимые резервные копии
+      ansible.builtin.import_role:
+        name: backup
+        tasks_from: demo
+      tags: [never, backup]
+
+    - name: Удалить и восстановить учебную коллекцию
+      ansible.builtin.import_role:
+        name: backup
+        tasks_from: restore
+      tags: [never, restore]

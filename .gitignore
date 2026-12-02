@@ -1,0 +1,18 @@
+.DS_Store
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+__pycache__/
+*.pyc
+# Runtime credentials and backups belong in /var/lib/mongodb-lab, outside Git.
+credentials.json
+backups/
+*.bson
+*.tar.gz
+/lab1/vault.yml
+/lab1/.vault-pass
+/lab1/.ansible/

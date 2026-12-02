@@ -1,0 +1,68 @@
+---
+- name: Проверить Ubuntu 24.04 ARM64
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_release == 'noble'
+      - ansible_facts.architecture == 'aarch64'
+    fail_msg: "Используйте учебную ВМ Ubuntu 24.04 ARM64."
+    quiet: true
+
+- name: Проверить отображение vault_lab
+  ansible.builtin.assert:
+    that:
+      - vault_lab is defined
+      - vault_lab is mapping
+    fail_msg: "В Ansible Vault требуется отображение vault_lab."
+    quiet: true
+
+- name: Проверить заполнение паролей Vault
+  ansible.builtin.assert:
+    that:
+      - vault_lab[item] is defined
+      - vault_lab[item] is string
+      - vault_lab[item] | length > 0
+    fail_msg: "Заполните поле vault_lab.{{ item }} в Ansible Vault."
+    quiet: true
+  loop: [admin, reader, writer, temporary, monitor, grafana, backup, load]
+
+- name: Проверить наличие старого файла паролей
+  ansible.builtin.stat:
+    path: /var/lib/mongodb-lab/credentials.json
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: mongodb_legacy_file
+
+- name: Сверить пароли при переходе на Ansible Vault
+  when: mongodb_legacy_file.stat.exists
+  block:
+    - name: Проверить владельца и права старого файла
+      ansible.builtin.assert:
+        that:
+          - mongodb_legacy_file.stat.isreg
+          - mongodb_legacy_file.stat.uid == 0
+          - mongodb_legacy_file.stat.mode == '0600'
+        quiet: true
+
+    - name: Прочитать пароли действующей установки
+      ansible.builtin.slurp:
+        src: /var/lib/mongodb-lab/credentials.json
+      register: mongodb_legacy_data
+      no_log: true
+
+    - name: Сравнить существующие пароли со значениями Vault
+      ansible.builtin.assert:
+        that:
+          - (mongodb_legacy_data.content | b64decode | from_json)[item] == vault_lab[item]
+        quiet: true
+      loop: [admin, reader, writer, temporary, monitor, grafana]
+      no_log: true
+
+  rescue:
+    - name: Прервать запуск при несовместимом файле паролей
+      ansible.builtin.fail:
+        msg: >-
+          Проверьте формат, владельца root и права 0600 файла
+          /var/lib/mongodb-lab/credentials.json и перенесите его шесть паролей
+          в Ansible Vault перед миграцией. Изменения служб не начинались.

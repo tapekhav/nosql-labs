@@ -1,0 +1,90 @@
+---
+- name: Restore the books collection from a fresh compressed MongoDB backup
+  vars:
+    backup_run_scope: one
+    backup_restore_stage: "restore_books_{{ backup_copy.path | basename | regex_replace('[^A-Za-z0-9_]', '_') }}"
+    backup_restore_args:
+      - mongorestore
+      - "--config={{ backup_tools_config }}"
+      - "--archive={{ backup_copy.path }}/lab_catalog.archive.gz"
+      - --gzip
+      - --stopOnError
+      - --nsInclude=lab_catalog.books
+    backup_restore_after: "{{ backup_restore_snapshot.stdout | from_json }}"
+  when: not ansible_check_mode
+  block:
+    - name: Take the fresh backup of lab_catalog
+      ansible.builtin.include_tasks: create.yml
+
+    - name: Restore books into a staging collection to verify the archive
+      ansible.builtin.command:
+        argv: "{{ backup_restore_args + ['--nsFrom=lab_catalog.books', '--nsTo=lab_catalog.' ~ backup_restore_stage] }}"
+      changed_when: true
+      no_log: true
+
+    - name: Measure the original and staging collections
+      ansible.builtin.include_tasks: snapshot.yml
+
+    - name: Remember the MongoDB state before deleting books
+      ansible.builtin.set_fact:
+        backup_restore_before: "{{ backup_restore_snapshot.stdout | from_json }}"
+      no_log: true
+
+    - name: Verify the seeded baseline and the staging copy before deleting books
+      ansible.builtin.assert:
+        that:
+          - backup_restore_before.books.count >= 100
+          - backup_restore_before.has_seed_book
+          - backup_restore_before.books == backup_restore_before[backup_restore_stage]
+        fail_msg: The books baseline or the staging copy failed validation. The original collection was retained.
+        quiet: true
+
+    # shortcut: run restore with writes to lab_catalog paused, add maintenance coordination for concurrent writers.
+    - name: Drop the original books collection and confirm that it is absent
+      ansible.builtin.command:
+        argv: "{{ mongodb_mongosh }}"
+        stdin: |
+          {{ mongodb_admin_auth }}
+          const catalog = db.getSiblingDB("lab_catalog");
+          assert(catalog.books.drop(), "Expected to delete books");
+          assert(catalog.getCollectionInfos({name: "books"}).length === 0, "books still exists");
+      changed_when: true
+      no_log: true
+
+    - name: Show the removed collection and protected staging copy
+      ansible.builtin.debug:
+        msg: "Confirmed absent lab_catalog.books. Verified staging copy is lab_catalog.{{ backup_restore_stage }}."
+
+    - name: Restore only the deleted books collection to its original namespace
+      ansible.builtin.command:
+        argv: "{{ backup_restore_args }}"
+      changed_when: true
+      no_log: true
+
+    - name: Measure the recovered and staging collections
+      ansible.builtin.include_tasks: snapshot.yml
+
+    - name: Verify all recovered books, metadata and private notes against the original state
+      ansible.builtin.assert:
+        that: backup_restore_after == backup_restore_before
+        fail_msg: The recovered MongoDB state differs from the original. The staging copy was retained.
+        quiet: true
+
+    - name: Remove the staging collection after successful verification
+      ansible.builtin.command:
+        argv: "{{ mongodb_mongosh }}"
+        stdin: |
+          {{ mongodb_admin_auth }}
+          const catalog = db.getSiblingDB("lab_catalog");
+          const stage = {{ backup_restore_stage | to_json }};
+          assert(/^restore_books_\d{8}T\d{6}Z_one_[A-Za-z0-9_]+$/.test(stage), "Unexpected staging collection name");
+          assert(catalog.getCollection(stage).drop(), "Expected to delete the staging collection");
+      changed_when: true
+      no_log: true
+
+    - name: Show the verified document count and digest
+      ansible.builtin.debug:
+        msg: >-
+          Restored {{ backup_restore_after.books.count }} books.
+          MongoDB dbHash (MD5) {{ backup_restore_after.books.md5 }} matches the original.
+          Collection indexes and options match, and private_notes is unchanged.

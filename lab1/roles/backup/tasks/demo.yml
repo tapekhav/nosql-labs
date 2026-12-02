@@ -1,0 +1,12 @@
+---
+- name: Validate the requested MongoDB backup scope
+  ansible.builtin.assert:
+    that: backup_scope | default('one') in ['one', 'all']
+    fail_msg: Set backup_scope to one (lab_catalog) or all (lab_catalog and lab_archive).
+
+- name: Create independent MongoDB archive copies
+  ansible.builtin.include_tasks: create.yml
+  loop: "{{ [backup_scope] if backup_scope is defined else ['one', 'one', 'all'] }}"
+  loop_control:
+    loop_var: backup_run_scope
+  when: not ansible_check_mode

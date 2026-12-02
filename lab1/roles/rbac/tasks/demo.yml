@@ -1,0 +1,240 @@
+---
+- name: Показать права на отдельные коллекции MongoDB
+  vars:
+    ansible_python_interpreter: "{{ mongodb_python }}"
+    rbac_account: reader
+    rbac_database: lab_catalog
+    rbac_books_resource: {db: lab_catalog, collection: books}
+    rbac_read_book: |
+      if (!catalog.books.findOne(book)) throw new Error('Книга не найдена');
+  module_defaults:
+    community.mongodb.mongodb_role: &lab_demo_login
+      login_host: "{{ mongodb_host }}"
+      login_port: "{{ mongodb_port }}"
+      login_database: admin
+      login_user: "{{ mongodb_admin_user }}"
+      login_password: "{{ vault_lab.admin }}"
+    community.mongodb.mongodb_user:
+      <<: *lab_demo_login
+      update_password: on_create
+  when: not ansible_check_mode
+  block:
+    - name: Проверить исходные права читателя и выделить ID временных документов
+      ansible.builtin.command:
+        argv: "{{ mongodb_mongosh }}"
+        stdin: |
+          {{ mongodb_admin_auth }}
+          const catalog = db.getSiblingDB('lab_catalog');
+          const role = catalog.getRole('books_reader', {showPrivileges: true});
+          const user = catalog.getUser('lab_reader');
+          const privilege = role && role.privileges[0];
+          if (!role || role.privileges.length !== 1
+              || privilege.resource.db !== 'lab_catalog' || privilege.resource.collection !== 'books'
+              || privilege.actions.join() !== 'find'
+              || !user || !user.roles.some(({db, role}) => db === 'lab_catalog' && role === 'books_reader')) {
+            throw new Error('Выполните setup перед демонстрацией ролей');
+          }
+          if (catalog.getUser('lab_temporary') || catalog.getRole('temporary_reader'))
+            throw new Error('Для демонстрации имена lab_temporary и temporary_reader должны быть свободны');
+          print(ObjectId().toHexString());
+      register: rbac_probe
+      changed_when: false
+      no_log: true
+
+    - name: Проверить ограничения для читателя и писателя
+      block:
+        - name: Проверить исходные права, отзыв и расширение доступа
+          block:
+            - name: Проверить доступ читателя до изменения роли
+              ansible.builtin.include_tasks: check_access.yml
+              loop:
+                - name: Прочитать книгу
+                  query: "{{ rbac_read_book }}"
+                - name: Получить код 13 при чтении закрытых заметок
+                  query: catalog.private_notes.findOne();
+                  denied: true
+                - name: Получить код 13 при добавлении книги
+                  query: catalog.books.insertOne(probe);
+                  denied: true
+              loop_control:
+                loop_var: rbac_check
+                label: "{{ rbac_check.name }}"
+
+            - name: Отозвать роль books_reader
+              ansible.builtin.command:
+                argv: "{{ mongodb_mongosh }}"
+                stdin: |
+                  {{ mongodb_admin_auth }}
+                  db.getSiblingDB('lab_catalog').revokeRolesFromUser('lab_reader', ['books_reader']);
+              changed_when: true
+              no_log: true
+
+            - name: Проверить чтение после отзыва
+              ansible.builtin.include_tasks: check_access.yml
+              vars:
+                rbac_check:
+                  name: Получить код 13 при чтении книги без роли
+                  query: catalog.books.findOne(book);
+                  denied: true
+
+            - name: Назначить роль books_reader повторно
+              ansible.builtin.command:
+                argv: "{{ mongodb_mongosh }}"
+                stdin: |
+                  {{ mongodb_admin_auth }}
+                  db.getSiblingDB('lab_catalog').grantRolesToUser('lab_reader', ['books_reader']);
+              changed_when: true
+              no_log: true
+
+            - name: Проверить чтение после назначения
+              ansible.builtin.include_tasks: check_access.yml
+              vars:
+                rbac_check:
+                  name: Прочитать книгу после назначения роли
+                  query: "{{ rbac_read_book }}"
+
+            - name: Добавить право insert к роли books_reader
+              ansible.builtin.command:
+                argv: "{{ mongodb_mongosh }}"
+                stdin: |
+                  {{ mongodb_admin_auth }}
+                  db.getSiblingDB('lab_catalog').updateRole('books_reader', {
+                    privileges: [{resource: {{ rbac_books_resource | to_json }}, actions: ['find', 'insert']}]
+                  });
+              changed_when: true
+              no_log: true
+
+            - name: Проверить добавление книги после расширения роли
+              ansible.builtin.include_tasks: check_access.yml
+              vars:
+                rbac_check:
+                  name: Добавить временную книгу
+                  query: |
+                    if (!catalog.books.insertOne(probe).acknowledged) throw new Error('Книга не добавлена');
+                  writes: true
+          always:
+            - name: Вернуть роли books_reader право find
+              ansible.builtin.command:
+                argv: "{{ mongodb_mongosh }}"
+                stdin: |
+                  {{ mongodb_admin_auth }}
+                  db.getSiblingDB('lab_catalog').updateRole('books_reader', {
+                    privileges: [{resource: {{ rbac_books_resource | to_json }}, actions: ['find']}]
+                  });
+              changed_when: true
+              no_log: true
+
+            - name: Восстановить назначение books_reader
+              ansible.builtin.command:
+                argv: "{{ mongodb_mongosh }}"
+                stdin: |
+                  {{ mongodb_admin_auth }}
+                  db.getSiblingDB('lab_catalog').grantRolesToUser('lab_reader', ['books_reader']);
+              changed_when: true
+              no_log: true
+
+        - name: Проверить запрет вставки после возврата к find
+          ansible.builtin.include_tasks: check_access.yml
+          vars:
+            rbac_check:
+              name: Получить код 13 после удаления права insert
+              query: catalog.books.insertOne(probe);
+              denied: true
+
+        - name: Выполнить CRUD и проверить границу прав
+          ansible.builtin.include_tasks: check_access.yml
+          loop:
+            - name: Добавить, прочитать, изменить и удалить событие
+              writes: true
+              query: |
+                const events = archive.events;
+                const filter = {_id: probe._id};
+                const inserted = events.insertOne(probe);
+                const created = events.findOne(filter);
+                if (!inserted.acknowledged || !created || !created.synthetic)
+                  throw new Error('Не удалось добавить и прочитать событие');
+                const modified = events.updateOne(filter, {$set: {kind: 'updated'}});
+                const updated = events.findOne(filter);
+                if (modified.modifiedCount !== 1 || !updated || updated.kind !== 'updated')
+                  throw new Error('Не удалось изменить событие');
+                if (events.deleteOne(filter).deletedCount !== 1)
+                  throw new Error('Не удалось удалить событие');
+            - name: Получить код 13 при чтении books от имени писателя
+              query: catalog.books.findOne(book);
+              denied: true
+          loop_control:
+            loop_var: rbac_check
+            label: "{{ rbac_check.name }}"
+          vars:
+            rbac_account: writer
+            rbac_database: lab_archive
+      always:
+        - name: Удалить документы с временным ID
+          ansible.builtin.command:
+            argv: "{{ mongodb_mongosh }}"
+            stdin: |
+              {{ mongodb_admin_auth }}
+              const filter = {_id: ObjectId({{ rbac_probe.stdout | to_json }})};
+              const books = db.getSiblingDB('lab_catalog').books.deleteOne(filter);
+              const events = db.getSiblingDB('lab_archive').events.deleteOne(filter);
+              print(books.deletedCount + events.deletedCount);
+          register: rbac_cleanup
+          changed_when: rbac_cleanup.stdout | int > 0
+          no_log: true
+
+    - name: Проверить жизненный цикл временных пользователя и роли
+      block:
+        - name: Создать временную роль temporary_reader
+          community.mongodb.mongodb_role:
+            database: lab_catalog
+            name: temporary_reader
+            privileges:
+              - resource: "{{ rbac_books_resource }}"
+                actions: [find]
+          register: rbac_temporary_role
+          no_log: true
+
+        - name: Создать пользователя lab_temporary с temporary_reader
+          community.mongodb.mongodb_user:
+            database: lab_catalog
+            name: lab_temporary
+            password: "{{ vault_lab.temporary }}"
+            roles: [temporary_reader]
+          register: rbac_temporary_user
+          no_log: true
+
+        - name: Проверить доступ временного пользователя
+          ansible.builtin.include_tasks: check_access.yml
+          vars:
+            rbac_account: temporary
+            rbac_database: lab_catalog
+            rbac_check:
+              name: Прочитать книгу с ролью temporary_reader
+              query: "{{ rbac_read_book }}"
+      always:
+        - name: Удалить созданного пользователя lab_temporary
+          community.mongodb.mongodb_user:
+            database: lab_catalog
+            name: lab_temporary
+            state: absent
+          when: rbac_temporary_user.changed | default(false)  # noqa: no-handler
+          no_log: true
+
+        - name: Удалить созданную роль temporary_reader
+          community.mongodb.mongodb_role:
+            database: lab_catalog
+            name: temporary_reader
+            state: absent
+          when: rbac_temporary_role.changed | default(false)  # noqa: no-handler
+          no_log: true
+
+    - name: Проверить удаление временного пользователя и роли
+      ansible.builtin.command:
+        argv: "{{ mongodb_mongosh }}"
+        stdin: |
+          {{ mongodb_admin_auth }}
+          const catalog = db.getSiblingDB('lab_catalog');
+          if (catalog.getUser('lab_temporary') || catalog.getRole('temporary_reader'))
+            throw new Error('Временный пользователь или роль остались');
+      changed_when: false
+      no_log: true

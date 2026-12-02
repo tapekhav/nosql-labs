@@ -1,0 +1,20 @@
+---
+- name: Protect MongoDB archives and tools credentials
+  ansible.builtin.file:
+    path: "{{ backup_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Configure password authentication for MongoDB Database Tools
+  ansible.builtin.copy:
+    dest: "{{ backup_tools_config }}"
+    content: >-
+      {{ {'uri': 'mongodb://lab_backup@' ~ mongodb_host ~ ':' ~ mongodb_port ~ '/?authSource=admin',
+          'password': vault_lab.backup} | to_json }}
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  diff: false

@@ -1,0 +1,59 @@
+---
+- name: Проверить остановку MongoDB
+  block:
+    - name: Остановить mongod
+      ansible.builtin.systemd_service:
+        name: mongod
+        state: stopped
+
+    - name: Дождаться закрытия порта MongoDB
+      ansible.builtin.wait_for:
+        host: "{{ mongodb_host }}"
+        port: "{{ mongodb_port }}"
+        state: stopped
+        timeout: 15
+
+    - name: Проверить недоступность MongoDB
+      ansible.builtin.command:
+        argv:
+          - mongosh
+          - "mongodb://{{ mongodb_host }}:{{ mongodb_port }}/?serverSelectionTimeoutMS=2000"
+          - --quiet
+          - --eval
+          - 'db.adminCommand({ping: 1})'
+      register: mongodb_stopped_ping
+      changed_when: false
+      failed_when: mongodb_stopped_ping.rc == 0 or 'ECONNREFUSED' not in mongodb_stopped_ping.stderr
+
+    - name: Показать отрицательный результат при остановке
+      ansible.builtin.debug:
+        msg: "MongoDB недоступна после остановки mongod."
+
+  always:
+    - name: Запустить mongod
+      ansible.builtin.systemd_service:
+        name: mongod
+        state: started
+
+- name: Дождаться порта после запуска
+  ansible.builtin.wait_for:
+    host: "{{ mongodb_host }}"
+    port: "{{ mongodb_port }}"
+    timeout: 30
+
+- name: Проверить службу после запуска
+  ansible.builtin.import_tasks: checks.yml
+
+- name: Перезапустить mongod
+  ansible.builtin.systemd_service:
+    name: mongod
+    state: restarted
+
+- name: Дождаться порта после перезапуска
+  ansible.builtin.wait_for:
+    host: "{{ mongodb_host }}"
+    port: "{{ mongodb_port }}"
+    timeout: 30
+
+- name: Проверить службу после перезапуска
+  ansible.builtin.import_tasks: checks.yml

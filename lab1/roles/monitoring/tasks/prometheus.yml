@@ -1,0 +1,43 @@
+---
+- name: Install Prometheus
+  ansible.builtin.apt:
+    name: prometheus
+    update_cache: true
+    cache_valid_time: 3600
+    install_recommends: false
+    policy_rc_d: 101
+  when: "'prometheus' not in ansible_facts.packages"
+
+- name: Disable the unused legacy node exporter
+  ansible.builtin.systemd_service:
+    name: prometheus-node-exporter
+    enabled: false
+    state: stopped
+  when: "'prometheus-node-exporter' in ansible_facts.packages"
+
+- name: Create the lab Prometheus unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Bind Prometheus to guest loopback
+  ansible.builtin.copy:
+    src: prometheus.service.conf
+    dest: /etc/systemd/system/prometheus.service.d/lab.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart Prometheus
+
+- name: Configure Prometheus to scrape the MongoDB exporter
+  ansible.builtin.copy:
+    src: prometheus.yml
+    dest: /etc/prometheus/prometheus.yml
+    owner: root
+    group: root
+    mode: '0644'
+    validate: /usr/bin/promtool check config %s
+  notify: Restart Prometheus

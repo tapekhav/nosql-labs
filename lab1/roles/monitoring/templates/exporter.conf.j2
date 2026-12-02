@@ -1,0 +1,1 @@
+MONGODB_URI=mongodb://lab_monitor:{{ vault_lab.monitor | urlencode | replace('/', '%2F') }}@{{ mongodb_host }}:{{ mongodb_port }}/admin?authSource=admin

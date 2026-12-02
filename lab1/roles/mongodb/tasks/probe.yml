@@ -1,0 +1,27 @@
+---
+- name: Проверить аутентифицированный доступ к настройкам MongoDB
+  ansible.builtin.command:
+    argv: "{{ mongodb_mongosh }}"
+    stdin: |
+      function authorizationEnabled() {
+        const options = db.adminCommand({getCmdLineOpts: 1});
+        return options.parsed.security?.authorization === 'enabled';
+      }
+
+      try {
+        {{ mongodb_admin_auth }}
+      } catch (error) {
+        if (error.code !== 18) throw error;
+        // При неверном пароле отличаем защищённую БД от запуска без авторизации.
+        try {
+          if (!authorizationEnabled()) quit(3);
+        } catch (optionsError) {
+          if (optionsError.code !== 13) throw optionsError;
+        }
+        quit(18);
+      }
+      if (!authorizationEnabled()) quit(3);
+  register: mongodb_admin_probe
+  changed_when: false
+  failed_when: false
+  no_log: true

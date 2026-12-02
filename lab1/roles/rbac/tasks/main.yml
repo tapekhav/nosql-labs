@@ -1,0 +1,68 @@
+---
+- name: Configure lab roles and service accounts
+  vars:
+    ansible_python_interpreter: "{{ mongodb_python }}"
+  module_defaults:
+    community.mongodb.mongodb_role: &lab_admin_login
+      login_host: "{{ mongodb_host }}"
+      login_port: "{{ mongodb_port }}"
+      login_database: admin
+      login_user: "{{ mongodb_admin_user }}"
+      login_password: "{{ vault_lab.admin }}"
+    community.mongodb.mongodb_user: *lab_admin_login
+  block:
+    - name: Create collection-scoped roles
+      community.mongodb.mongodb_role:
+        database: "{{ item.database }}"
+        name: "{{ item.name }}"
+        privileges:
+          - resource: {db: "{{ item.target_db }}", collection: "{{ item.collection }}"}
+            actions: "{{ item.actions }}"
+      loop:
+        - {database: lab_catalog, name: books_reader, target_db: lab_catalog, collection: books, actions: [find]}
+        - {database: lab_archive, name: events_writer, target_db: lab_archive, collection: events, actions: [find, insert, update, remove]}
+        - {database: admin, name: load_writer, target_db: lab_archive, collection: load_test, actions: [find, insert, update, remove]}
+      no_log: true
+
+    - name: Create MongoDB lab accounts and preserve existing passwords
+      community.mongodb.mongodb_user:
+        database: "{{ item.database }}"
+        name: "lab_{{ item.account }}"
+        password: "{{ vault_lab[item.account] }}"
+        update_password: on_create
+        roles: "{{ item.roles }}"
+      loop:
+        - {database: lab_catalog, account: reader, roles: [books_reader]}
+        - {database: lab_archive, account: writer, roles: [events_writer]}
+        - {database: admin, account: load, roles: [load_writer]}
+        - database: admin
+          account: monitor
+          roles:
+            - {db: admin, role: clusterMonitor}
+            - {db: local, role: read}
+        - {database: admin, account: backup, roles: [backup, restore]}
+      no_log: true
+
+- name: Добавить учебные книги, закрытую заметку и событие
+  ansible.builtin.command:
+    argv: "{{ mongodb_mongosh }}"
+    stdin: |
+      {{ mongodb_admin_auth }}
+      const catalog = db.getSiblingDB('lab_catalog');
+      const books = catalog.books.bulkWrite(Array.from({length: 100}, (_, id) => ({
+        updateOne: {
+          filter: {_id: Int32(id)},
+          update: {$setOnInsert: {title: `Book ${id}`, price: Int32(id * 100)}},
+          upsert: true
+        }
+      })));
+      const note = catalog.private_notes.updateOne(
+        {_id: 'private'}, {$setOnInsert: {text: 'Synthetic private note'}}, {upsert: true}
+      );
+      const event = db.getSiblingDB('lab_archive').events.updateOne(
+        {_id: 'seed'}, {$setOnInsert: {kind: 'seed', synthetic: true}}, {upsert: true}
+      );
+      print(books.upsertedCount + note.upsertedCount + event.upsertedCount);
+  register: rbac_seed_result
+  changed_when: rbac_seed_result.stdout | int > 0
+  no_log: true

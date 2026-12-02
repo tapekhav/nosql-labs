@@ -1,0 +1,27 @@
+---
+all:
+  children:
+    mongodb_lab:
+      hosts:
+        mongodb:
+          ansible_host: "lima-{{ lab1_vm }}"
+      vars:
+        lab1_vm: "{{ lookup('ansible.builtin.env', 'LAB1_VM') | default('nonrelational-lab1', true) }}"
+        lab1_lima_home: "{{ lookup('ansible.builtin.env', 'LIMA_HOME') | default(lookup('ansible.builtin.env', 'HOME') ~ '/.lima', true) }}"
+        ansible_ssh_common_args: "-F {{ (lab1_lima_home ~ '/' ~ lab1_vm ~ '/ssh.config') | quote }}"
+        mongodb_host: 127.0.0.1
+        mongodb_port: 27017
+        mongodb_admin_user: lab_admin
+        mongodb_mongosh:
+          - mongosh
+          - --quiet
+          - --norc
+          - --host
+          - "{{ mongodb_host }}"
+          - --port
+          - "{{ mongodb_port | string }}"
+          - --file
+          - /dev/stdin
+        mongodb_admin_auth: >-
+          db.getSiblingDB('admin').auth({{ mongodb_admin_user | to_json }}, {{ vault_lab.admin | to_json }});
+        mongodb_python: /opt/mongodb-lab/venv/bin/python
