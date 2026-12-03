@@ -1,0 +1,117 @@
+---
+- name: Collect installed package versions
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Install the pinned Grafana OSS package
+  when: >-
+    'grafana' not in ansible_facts.packages or
+    ansible_facts.packages['grafana'][0].version is not match('^13\.3\.1([+~-]|$)')
+  block:
+    - name: Download and verify Grafana ARM64
+      ansible.builtin.get_url:
+        url: https://github.com/grafana/grafana/releases/download/v13.3.1/grafana_13.3.1_42849527790_linux_arm64.deb
+        dest: /var/cache/grafana_13.3.1_arm64.deb
+        checksum: sha256:6b27669256c622014cb413dd26bc53d2a669948427aacc3d22e675b354056ae7
+        mode: '0644'
+        timeout: 90
+
+    - name: Install the verified Grafana package
+      ansible.builtin.apt:
+        deb: /var/cache/grafana_13.3.1_arm64.deb
+        install_recommends: false
+        policy_rc_d: 101
+
+- name: Install the plugin extraction utility
+  ansible.builtin.apt:
+    name: unzip
+    install_recommends: false
+
+- name: Create the Grafana configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /etc/systemd/system/grafana-server.service.d
+    - /etc/grafana/provisioning/datasources
+    - /etc/grafana/provisioning/dashboards
+    - /var/lib/grafana/dashboards
+    - /var/lib/grafana/plugins
+
+- name: Download and verify the ClickHouse datasource plugin
+  ansible.builtin.get_url:
+    url: https://grafana.com/api/plugins/grafana-clickhouse-datasource/versions/4.23.4/download?os=linux&arch=arm64
+    dest: /var/cache/grafana-clickhouse-datasource-4.23.4-arm64.zip
+    checksum: sha256:aee0416a0fedffc769e325188d142c2e4b2cf8b1837c96968cbae603f3ba7114
+    mode: '0644'
+    timeout: 90
+  register: grafana_plugin_download
+  retries: 3
+  delay: 3
+  until: grafana_plugin_download is succeeded
+
+- name: Install the ClickHouse datasource plugin
+  ansible.builtin.unarchive:
+    src: /var/cache/grafana-clickhouse-datasource-4.23.4-arm64.zip
+    dest: /var/lib/grafana/plugins
+    remote_src: true
+    creates: /var/lib/grafana/plugins/grafana-clickhouse-datasource/plugin.json
+    owner: root
+    group: root
+    mode: 'o-w'
+  notify: Restart Grafana
+
+- name: Configure Grafana loopback access and provisioning
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - {src: lab.conf, dest: /etc/systemd/system/grafana-server.service.d/lab.conf}
+    - {src: "{{ playbook_dir }}/grafana/datasource.yml", dest: /etc/grafana/provisioning/datasources/workshop.yml}
+    - {src: "{{ playbook_dir }}/grafana/dashboards.yml", dest: /etc/grafana/provisioning/dashboards/workshop.yml}
+  loop_control:
+    label: "{{ item.dest }}"
+  notify: Restart Grafana
+
+- name: Set the dashboard time range to the dataset dates
+  vars:
+    dashboard: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/grafana/workshop.json') | from_json }}"
+    last_midnight: >-
+      {{ '%Y-%m-%d' | strftime(
+         ((((workshop_first_day ~ '+0000') | to_datetime('%Y-%m-%d%z')).timestamp()) | int) + 14 * 86400,
+         utc=true) }}
+    dashboard_range:
+      time:
+        from: "{{ workshop_first_day }}T00:00:00Z"
+        to: "{{ last_midnight }}T00:00:00Z"
+  ansible.builtin.copy:
+    content: "{{ dashboard | combine(dashboard_range) | to_nice_json(ensure_ascii=false) }}\n"
+    dest: /var/lib/grafana/dashboards/workshop.json
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart Grafana
+
+- name: Apply Grafana configuration
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start Grafana
+  ansible.builtin.systemd_service:
+    name: grafana-server
+    enabled: true
+    state: started
+
+- name: Wait for the Grafana health endpoint
+  ansible.builtin.uri:
+    url: http://127.0.0.1:3000/api/health
+    return_content: true
+  register: grafana_health
+  retries: 20
+  delay: 2
+  until: grafana_health.status == 200 and grafana_health.json.database == 'ok'

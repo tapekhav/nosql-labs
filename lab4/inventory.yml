@@ -1,0 +1,8 @@
+---
+all:
+  hosts:
+    clickhouse:
+      lab4_vm: "{{ lookup('ansible.builtin.env', 'LAB4_VM') | default('nosql-lab4-clickhouse', true) }}"
+      lab4_lima_home: "{{ lookup('ansible.builtin.env', 'LIMA_HOME') | default(lookup('ansible.builtin.env', 'HOME') ~ '/.lima', true) }}"
+      ansible_host: "lima-{{ lab4_vm }}"
+      ansible_ssh_common_args: "-F {{ (lab4_lima_home ~ '/' ~ lab4_vm ~ '/ssh.config') | quote }}"

@@ -1,0 +1,29 @@
+---
+name: Lab 4 Ansible
+on:
+  push:
+    paths: ['lab4/**', '.github/workflows/lab4-ansible-ci.yml']
+  pull_request:
+    paths: ['lab4/**', '.github/workflows/lab4-ansible-ci.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lab4
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Ansible checks
+        run: python -m pip install ansible-core==2.20.11 ansible-lint==26.11.1
+      - name: Lint the playbook
+        run: ansible-lint --project-dir . -v .
+      - name: Check playbook syntax
+        run: ansible-playbook site.yml --syntax-check

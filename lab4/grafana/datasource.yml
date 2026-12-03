@@ -1,0 +1,15 @@
+apiVersion: 1
+datasources:
+  - name: Учебная мастерская
+    uid: workshop-clickhouse
+    type: grafana-clickhouse-datasource
+    access: proxy
+    isDefault: true
+    editable: false
+    jsonData:
+      host: 127.0.0.1
+      port: 9000
+      protocol: native
+      username: workshop_grafana
+      defaultDatabase: workshop
+      tlsSkipVerify: false
